@@ -81,7 +81,19 @@ def controleer_backup():
 
 def vraag_busybox():
     std = os.path.join(WERK, "busybox-aarch64")
-    ui.info("Nodig: een statische busybox voor ARM64 (bijv. 'busybox-armv8l' van busybox.net).")
+    ui.info("Nodig: een statische busybox voor ARM64.")
+    if not os.path.exists(std) and ui.vraag_ja("Officiële busybox-static (arm64, ~1 MB) van Ubuntu downloaden?"):
+        try:
+            from . import download
+            pad, versie = download.busybox(WERK)
+            fout = bouwen.controleer_busybox(pad)
+            if fout:
+                ui.fout("gedownloade busybox is niet bruikbaar: " + fout)
+            else:
+                ui.ok("busybox %s opgehaald" % versie)
+                return pad
+        except Exception as e:
+            ui.fout("downloaden mislukt: %s" % e)
     while True:
         p = ui.vraag_pad("Pad naar busybox", std if os.path.exists(std) else "")
         if not p:
@@ -261,6 +273,33 @@ def terugzetten():
         ui.fout(str(e))
 
 
+def profiel_maken():
+    from . import profielhulp
+    ui.info("Start het toestel met Ninho, tik een paar keer op het menu (ook onderaan) en druk op de knoppen.")
+    ui.info("Haal daarna het log op via de herstelshell: telnet 10.0.0.1, dan: dmesg > log.txt")
+    pad = ui.vraag_pad("Pad naar het log (dmesg)")
+    if not pad:
+        return
+    with open(pad, errors="replace") as f:
+        tekst = f.read()
+    naam = ui.vraag("Naam van het toestel", "mijn toestel")
+    chip = S.backend.chip if S.backend else ui.vraag("Chip (mediatek/rockchip/fastboot)", "mediatek")
+    prof, bevindingen = profielhulp.uit_log(tekst, naam, chip)
+    if S.prof and S.prof.ramdisk_partitie:
+        prof["ramdisk_partitie"] = S.prof.ramdisk_partitie
+    if S.partities:
+        prof["herkenning"] = {"partities": sorted(p.naam for p in S.partities
+                                                  if p.naam in ("boot_a", "init_boot_a", "super", "userdata", "para"))}
+    if "scherm" in prof:
+        prof["scherm"]["rond"] = ui.vraag_ja("Is het scherm rond?")
+    ui.kader("Profiel: " + naam, bevindingen, ui.O)
+    doel = os.path.join(profiel.EIGEN, prof["id"] + ".json")
+    if ui.vraag_ja("Opslaan als " + doel + "?"):
+        os.makedirs(profiel.EIGEN, exist_ok=True)
+        profielhulp.opslaan(prof, doel)
+        ui.ok("opgeslagen; Ninho herkent dit toestel voortaan")
+
+
 def over():
     ui.kader("Ninho v" + VERSIE, [
         "Ninho omzeilt nooit een beveiliging: alleen open servicemodi",
@@ -283,6 +322,7 @@ def main():
               ("installeer", "Installeren: opstartmenu, Linux of Android", installeren),
               ("bouw", "Images bouwen (zonder toestel)", images_bouwen),
               ("terug", "Terugzetten naar origineel", terugzetten),
+              ("profiel", "Profiel maken uit een Ninho-log", profiel_maken),
               ("over", "Over Ninho en veiligheid", over)]
     while True:
         status = (S.prof.naam if S.prof else "geen toestel") + (" · back-up ok" if S.backupmap else "")

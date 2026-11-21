@@ -38,12 +38,18 @@ class Profiel:
                 "notities": self.notities}
 
 
+EIGEN = os.path.expanduser(os.environ.get("NINHO_PROFIELEN", "~/ninho-werk/profielen"))
+
+
 def alle():
     out = []
-    for f in sorted(os.listdir(PROFIELMAP)):
-        if f.endswith(".json"):
-            with open(os.path.join(PROFIELMAP, f), encoding="utf-8") as h:
-                out.append(Profiel(json.load(h)))
+    for map_ in (PROFIELMAP, EIGEN):
+        if not os.path.isdir(map_):
+            continue
+        for f in sorted(os.listdir(map_)):
+            if f.endswith(".json"):
+                with open(os.path.join(map_, f), encoding="utf-8") as h:
+                    out.append(Profiel(json.load(h)))
     return out
 
 

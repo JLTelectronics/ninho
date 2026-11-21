@@ -210,6 +210,17 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             bouwen.bouw_boot(self.p("uit.img"), self.p("x.img"), self.p("bb"), prof, ["linux", "herstel"])
 
+    def test_profiel_uit_log(self):
+        from ninho_tool import profielhulp
+        log = ("[2.5] ninho: scherm: 480,1440 32bpp stride=1920 modus=U:480x480p-60 naam=mtkfb\n"
+               "[7.3] ninho: invoer: type=3 code=54 waarde=470\n[7.5] ninho: invoer: type=1 code=114 waarde=1\n")
+        p, _ = profielhulp.uit_log(log, "Test DASH")
+        self.assertEqual((p["scherm"]["breedte"], p["scherm"]["hoogte"], p["scherm"]["touch_max_y"]), (480, 480, 480))
+        p, _ = profielhulp.uit_log("[1] ninho: scherm: 800,600 32bpp stride=3200 modus= naam=x\n"
+                                   "[2] ninho: invoer: type=3 code=54 waarde=20315\n", "QEMU")
+        self.assertEqual(p["scherm"]["touch_max_y"], 32767)
+        self.assertEqual(profiel.Profiel(p).breedte, 800)
+
     @unittest.skipUnless(bouwen.vind_mke2fs() and shutil.which("debugfs"), "mke2fs/debugfs nodig")
     def test_linux_image_uit_tarball_houdt_eigenaar(self):
         tpad = self.p("rootfs.tar")

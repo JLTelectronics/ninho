@@ -18,7 +18,7 @@ scherm_aan() {
   done
   echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
   g=/sys/class/graphics/fb0
-  [ -e $g ] && log "scherm: $(cat $g/virtual_size 2>/dev/null) $(cat $g/bits_per_pixel 2>/dev/null)bpp stride=$(cat $g/stride 2>/dev/null) naam=$(cat $g/name 2>/dev/null)"
+  [ -e $g ] && log "scherm: $(cat $g/virtual_size 2>/dev/null) $(cat $g/bits_per_pixel 2>/dev/null)bpp stride=$(cat $g/stride 2>/dev/null) modus=$(head -n 1 $g/modes 2>/dev/null) naam=$(cat $g/name 2>/dev/null)"
 }
 
 vind_partitie() {
@@ -134,6 +134,7 @@ invoer_start() {
     [ -e "$e" ] || continue
     invoer_lezer "$e" > $T/invoer &
     echo $! >> $T/achtergrond
+    log "invoer: lezer voor $e ($(cat /sys/class/input/${e##*/}/device/name 2>/dev/null))"
   done
 }
 
@@ -169,6 +170,7 @@ menu_kiezen() {
   i=0; n=0
   for o in $OPTIES; do [ "$o" = "$STANDAARD" ] && i=$n; n=$((n + 1)); done
   toon "menu_$i"
+  log "menu klaar: $OPTIES (standaard $STANDAARD, ${TIMEOUT:-8}s)"
   over=${TIMEOUT:-8}; aan=1; ty=0
   while :; do
     if read -t 1 -u 3 typ code waarde; then

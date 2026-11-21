@@ -64,7 +64,28 @@ python3 -m unittest discover -s tests
 Includes a full simulated install and restore on a fake MediaTek device that checks that unique partitions stay
 byte-for-byte unchanged.
 
+### Emulator tests (ARM64, QEMU)
+`tests/emulator/` boots the real Ninho boot image in QEMU: a real arm64 kernel, Ninho's `init` as PID 1, a GPT disk
+with `userdata`, a framebuffer, and a virtual keyboard and touchscreen (loaded as kernel modules, like on GKI devices).
+
+```sh
+brew install qemu zstd e2fsprogs              # macOS (Linux: apt install qemu-system-arm qemu-efi-aarch64 zstd)
+python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, busybox, Alpine; prints the test command
+```
+
+| Scenario | What it proves |
+|---|---|
+| `origineel` | Without a Ninho disk the original system starts. |
+| `linux` | Alpine Linux starts as PID 1 from the ext4 image on the Ninho disk (`switch_root`). |
+| `menu` | The menu appears on screen; arrow/volume keys move, Enter/power selects. |
+| `herstel` | Choosing recovery shows the recovery screen and starts the USB shell. |
+| `touch` | Tapping a menu item selects it. |
+| `android-kapot` | A GSI without Android in it ends in recovery, not in a boot loop. |
+| `android` | The container setup: GSI init as PID 1 in its own namespace, `/vendor` found in `super` through the liblp metadata, `/data` created on first boot and kept on the second. |
+
+Screenshots of every step are saved as PNG in the work folder.
+
 ## Not tested yet (needs real hardware)
-- Running `init` as PID 1 on a device, framebuffer output and input devices.
-- Linux and GSI start on devices other than the DASH01.
-- The Rockchip and fastboot backends against real devices.
+- Real device framebuffers, buttons and touchscreens (the menu logs every input event, which helps to make a profile).
+- Booting a real GSI: that needs the device's own kernel and vendor drivers.
+- The MediaTek, Rockchip and fastboot backends against real devices.

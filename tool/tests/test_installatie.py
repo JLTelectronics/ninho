@@ -132,7 +132,7 @@ class Installatie(unittest.TestCase):
         self.assertEqual(hoofd.S.backupmap, bmap)
         self.assertTrue(os.path.isfile(os.path.join(bmap, "uniek", "nvdata.img")))
 
-        uit = self.sessie(["1", os.path.join(self.t, "gsi.img"), self.tar, "64", os.path.join(self.t, "bb"), "JA"],
+        uit = self.sessie(["1", os.path.join(self.t, "gsi.img"), self.tar, "64", "n", os.path.join(self.t, "bb"), "JA"],
                           hoofd.installeren)
         self.assertIn("Ninho geïnstalleerd", uit, uit)
 
@@ -171,7 +171,7 @@ class Installatie(unittest.TestCase):
     def test_geen_bevestiging_niets_geschreven(self):
         self.sessie(["1"], hoofd.verbinden)
         self.sessie([os.path.join(self.t, "backup"), "n"], hoofd.maak_backup)
-        uit = self.sessie(["2", self.tar, "64", os.path.join(self.t, "bb"), "nee"], hoofd.installeren)
+        uit = self.sessie(["2", self.tar, "64", "n", os.path.join(self.t, "bb"), "nee"], hoofd.installeren)
         self.assertIn("niets geschreven", uit)
         self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)
         with open(os.path.join(self.dev, "userdata"), "rb") as f:

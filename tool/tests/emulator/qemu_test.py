@@ -47,7 +47,14 @@ def gpt_schijf(pad, partities):
 def schrijf_op(pad, offset, bron):
     with open(bron, "rb") as b, open(pad, "r+b") as d:
         d.seek(offset)
-        shutil.copyfileobj(b, d, 4 * MB)
+        while True:
+            stuk = b.read(4 * MB)
+            if not stuk:
+                break
+            if stuk.count(0) == len(stuk):
+                d.seek(len(stuk), 1)
+            else:
+                d.write(stuk)
 
 
 def stock_boot(pad, module):
@@ -158,6 +165,21 @@ def ppm_naar_png(ppm, png):
     return w, h
 
 
+_ACTIEF = []
+
+
+def _opruimen():
+    for p in _ACTIEF:
+        if p.poll() is None:
+            p.kill()
+
+
+import atexit  # noqa: E402
+import signal  # noqa: E402
+atexit.register(_opruimen)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+
+
 class Emulator:
     def __init__(self, a, werk, naam):
         self.a, self.werk, self.naam = a, werk, naam
@@ -178,6 +200,7 @@ class Emulator:
                "-serial", "file:" + self.log, "-monitor", "unix:%s,server,nowait" % self.mon,
                "-display", "none", "-nic", "none", "-no-reboot"]
         self.p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        _ACTIEF.append(self.p)
         try:
             self.m = Monitor(self.mon)
         except RuntimeError:
@@ -295,13 +318,21 @@ def scenario_menu(a, werk, scherm, toetsen, verwacht):
     e.start(initrd, disk)
     try:
         uit = []
-        if not e.wacht("ninho: scherm:", 300):
+        if not e.wacht("ninho: menu klaar", 300):
             return False, ["menu verscheen niet"]
-        time.sleep(4)
+        time.sleep(1)
         uit.append("menu: %s" % e.foto(naam + "-1"))
         for i, t in enumerate(toetsen):
-            e.m.cmd("sendkey " + t)
-            time.sleep(3)
+            voor = e.tekst().count("ninho: invoer: type")
+            for poging in range(3):
+                e.m.cmd("sendkey " + t)
+                eind = time.time() + 2
+                while time.time() < eind and e.tekst().count("ninho: invoer: type") == voor:
+                    time.sleep(0.2)
+                if e.tekst().count("ninho: invoer: type") > voor or "ninho: keuze" in e.tekst():
+                    break
+                uit.append("LET OP: toets '%s' niet gezien door Ninho, opnieuw verstuurd" % t)
+            time.sleep(2)
             uit.append("na '%s': %s" % (t, e.foto("%s-%d" % (naam, i + 2))))
         ok = e.wacht(verwacht, 240)
         keuze = [r for r in e.tekst().splitlines() if "ninho: keuze" in r or "NINHO-TEST" in r or "herstel" in r]
@@ -418,9 +449,9 @@ def scenario_touch(a, werk, scherm):
     e = Emulator(a, werk, "touch")
     e.start(initrd, disk)
     try:
-        if not e.wacht("ninho: scherm:", 300):
+        if not e.wacht("ninho: menu klaar", 300):
             return False, ["menu verscheen niet"]
-        time.sleep(4)
+        time.sleep(1)
         e.q.tik(16384, (y0 + y1) // 2 * 32767 // scherm[1])
         ok = e.wacht("herstelmodus", 120)
         regels = [r.strip()[-90:] for r in e.tekst().splitlines() if "ninho: invoer" in r or "ninho: keuze" in r]
