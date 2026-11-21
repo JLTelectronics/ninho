@@ -1,5 +1,8 @@
 {
-  "naam": "DASH01 (MT6771, rond 480x480)",
+  "naam": {
+    "en": "DASH01 (MT6771, round 480x480)",
+    "nl": "DASH01 (MT6771, rond 480x480)"
+  },
   "id": "dash01",
   "chip": "mediatek",
   "ramdisk_partitie": "boot_a",
@@ -22,9 +25,16 @@
       "logo"
     ]
   },
-  "notities": [
-    "Linux: werkt met de originele boot_a als basis.",
-    "Android (GSI): gebruik de DASH-PURE-boot-image als basis (eigen kernel met SMI-fix); met de originele kernel kan de container vastlopen.",
-    "para: alleen de eerste 2 KB (bootloader-opdracht) worden gewist, zodat de modem normaal laadt."
-  ]
+  "notities": {
+    "en": [
+      "Linux: works with the original boot_a as the base.",
+      "Android (GSI): use the DASH-PURE boot image as the base (own kernel with the SMI fix); with the original kernel the container can hang.",
+      "para: only the first 2 KB (bootloader command) are cleared, so the modem loads normally."
+    ],
+    "nl": [
+      "Linux: werkt met de originele boot_a als basis.",
+      "Android (GSI): gebruik de DASH-PURE-boot-image als basis (eigen kernel met SMI-fix); met de originele kernel kan de container vastlopen.",
+      "para: alleen de eerste 2 KB (bootloader-opdracht) worden gewist, zodat de modem normaal laadt."
+    ]
+  }
 }

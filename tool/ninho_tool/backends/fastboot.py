@@ -2,6 +2,7 @@
 import re
 
 from . import Backend, Partitie, draai, which
+from ..taal import T
 
 GROOTTE = re.compile(r"partition-size:([A-Za-z0-9_\-]+):\s*0x([0-9a-fA-F]+)")
 
@@ -28,36 +29,44 @@ def is_ontgrendeld(tekst):
 
 
 class Fastboot(Backend):
-    naam = "Fastboot (officieel ontgrendelde bootloader)"
+    @property
+    def naam(self):
+        return T("Fastboot (officially unlocked bootloader)", "Fastboot (officieel ontgrendelde bootloader)")
+
     chip = "fastboot"
     kan_lezen = False
     kan_tijdelijk = True
-    uitleg_verbinden = [
-        "Ontgrendel de bootloader eerst officieel via de fabrikant (Ontwikkelaarsopties > OEM-ontgrendeling).",
-        "Start het toestel in fastboot/bootloader-modus (meestal power + volume-omlaag).",
-        "Sluit USB aan.",
-    ]
+    @property
+    def uitleg_verbinden(self):
+        return [T("First unlock the bootloader officially (Developer options > OEM unlocking).",
+                  "Ontgrendel de bootloader eerst officieel via de fabrikant (Ontwikkelaarsopties > OEM-ontgrendeling)."),
+                T("Start the device in fastboot/bootloader mode (usually power + volume down).",
+                  "Start het toestel in fastboot/bootloader-modus (meestal power + volume-omlaag)."),
+                T("Plug in USB.", "Sluit USB aan.")]
 
     def __init__(self):
         self.tool = which("fastboot")
 
     def beschikbaar(self):
         if not self.tool:
-            return False, "fastboot niet gevonden (Android platform-tools)"
+            return False, T("fastboot not found (Android platform-tools)", "fastboot niet gevonden (Android platform-tools)")
         return True, "fastboot: " + self.tool
 
     def partities(self):
         code, uit = draai([self.tool, "getvar", "all"], live=False)
         if code != 0:
-            raise RuntimeError("geen fastboot-toestel gevonden:\n" + uit[-500:])
+            raise RuntimeError(T("no fastboot device found:\n", "geen fastboot-toestel gevonden:\n") + uit[-500:])
         if not is_ontgrendeld(uit):
-            raise RuntimeError("de bootloader is niet ontgrendeld. Ninho omzeilt geen vergrendeling: "
-                               "ontgrendel officieel via de fabrikant.")
+            raise RuntimeError(T("the bootloader is not unlocked. Ninho does not bypass a lock: "
+                                 "unlock it officially through the manufacturer.",
+                                 "de bootloader is niet ontgrendeld. Ninho omzeilt geen vergrendeling: "
+                                 "ontgrendel officieel via de fabrikant."))
         self.info = parse_info(uit)
         return parse_getvar(uit)
 
     def lees(self, paren):
-        raise RuntimeError("fastboot kan geen partities uitlezen; gebruik de fabrieksimages van de fabrikant als back-up")
+        raise RuntimeError(T("fastboot cannot read partitions; use the manufacturer's factory images as backup",
+                             "fastboot kan geen partities uitlezen; gebruik de fabrieksimages van de fabrikant als back-up"))
 
     def _schrijf(self, paren):
         for naam, bron in paren:

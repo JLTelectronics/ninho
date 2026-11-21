@@ -2,6 +2,7 @@
 
 Doel van deze eerste test: **alleen Linux** via Ninho starten, en daarna weer terug naar origineel.
 Android (GSI) komt later; dat is op de DASH01 lastiger (zie de notitie onderaan).
+English: [GETTING-STARTED.md](GETTING-STARTED.md).
 
 ## 1. Benodigdheden op de Mac
 ```sh
@@ -14,7 +15,7 @@ cd ~/Documents/GitHub/ninho/tool
 
 ## 2. Back-up (verplicht)
 ```sh
-./ninho
+NINHO_LANG=nl ./ninho       # Nederlands (standaard is Engels; of kies menu 9 "Language / Taal")
 ```
 1. **Toestel verbinden** → `MediaTek`. Zet de DASH in BROM zoals je gewend bent
    (USB-C eruit, 2–3 s wachten, erin, geen knoppen). Je hoort te zien: *DASH01 (MT6771, rond 480x480)*.

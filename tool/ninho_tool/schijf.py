@@ -7,6 +7,7 @@ Indeling (alles uitgelijnd op 1 MiB):
   ...      ruimte voor Android /data (wordt bij de eerste start aangemaakt)
 """
 import os
+from .taal import T
 
 KOP_GROOTTE = 4096
 UITLIJNING = 1 << 20
@@ -27,19 +28,19 @@ def indeling(gsi_grootte=0, linux_grootte=0, data_grootte=0, userdata_grootte=No
         kop["LINUX_OFF"], kop["LINUX_LEN"] = pos, linux_grootte
         pos = _rond(pos + linux_grootte)
     if userdata_grootte and pos > userdata_grootte:
-        raise ValueError("past niet: nodig %d MB, userdata is %d MB" % (pos >> 20, userdata_grootte >> 20))
+        raise ValueError(T("does not fit: needs %d MB, userdata is %d MB", "past niet: nodig %d MB, userdata is %d MB") % (pos >> 20, userdata_grootte >> 20))
     if gsi_grootte:
         if userdata_grootte:
             data_grootte = data_grootte or (userdata_grootte - pos)
             if data_grootte < MIN_DATA:
-                raise ValueError("te weinig ruimte over voor Android-/data (%d MB, minimaal %d MB)"
+                raise ValueError(T("too little space left for Android /data (%d MB, at least %d MB)", "te weinig ruimte over voor Android-/data (%d MB, minimaal %d MB)")
                                  % (max(0, data_grootte) >> 20, MIN_DATA >> 20))
         if data_grootte:
             data_grootte = data_grootte // 4096 * 4096
             kop["DATA_OFF"], kop["DATA_LEN"] = pos, data_grootte
             pos += data_grootte
     if userdata_grootte and pos > userdata_grootte:
-        raise ValueError("past niet: nodig %d MB, userdata is %d MB" % (pos >> 20, userdata_grootte >> 20))
+        raise ValueError(T("does not fit: needs %d MB, userdata is %d MB", "past niet: nodig %d MB, userdata is %d MB") % (pos >> 20, userdata_grootte >> 20))
     return kop, pos
 
 
@@ -47,7 +48,7 @@ def kop_bytes(waarden):
     regels = ["NINHO1"] + ["%s=%s" % (k, waarden[k]) for k in sorted(waarden)]
     tekst = ("\n".join(regels) + "\n").encode()
     if len(tekst) > KOP_GROOTTE:
-        raise ValueError("kop te groot")
+        raise ValueError(T("header too large", "kop te groot"))
     return tekst + b"\0" * (KOP_GROOTTE - len(tekst))
 
 

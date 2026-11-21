@@ -5,6 +5,7 @@ import shlex
 import sys
 
 from . import Backend, Partitie, draai, omgeving_pad, which
+from ..taal import T
 
 GPT_REGEL = re.compile(r"^\s*([A-Za-z0-9_.\-]+?)\s*:\s+Offset\s+0x([0-9a-fA-F]+),\s+Length\s+0x([0-9a-fA-F]+)")
 
@@ -21,12 +22,14 @@ def parse_gpt(tekst):
 class MediaTek(Backend):
     naam = "MediaTek (BROM, mtkclient)"
     chip = "mediatek"
-    uitleg_verbinden = [
-        "Zet het toestel uit en haal de USB-kabel los.",
-        "Start de opdracht; de tool wacht op het toestel.",
-        "Sluit de USB-kabel aan zonder knoppen (of houd volume-omhoog/omlaag vast, afhankelijk van het toestel).",
-        "mtkclient pakt de verbinding vanzelf op.",
-    ]
+
+    @property
+    def uitleg_verbinden(self):
+        return [T("Switch the device off and unplug the USB cable.", "Zet het toestel uit en haal de USB-kabel los."),
+                T("Start the command; the tool waits for the device.", "Start de opdracht; de tool wacht op het toestel."),
+                T("Plug in the USB cable without buttons (or hold volume up/down, depending on the device).",
+                  "Sluit de USB-kabel aan zonder knoppen (of houd volume-omhoog/omlaag vast, afhankelijk van het toestel)."),
+                T("mtkclient picks up the connection by itself.", "mtkclient pakt de verbinding vanzelf op.")]
 
     def __init__(self):
         self.map = omgeving_pad("MTKCLIENT", "~/mtkclient", "/opt/mtkclient")
@@ -46,7 +49,8 @@ class MediaTek(Backend):
     def beschikbaar(self):
         cmd, _ = self._cmd([])
         if not cmd:
-            return False, "mtkclient niet gevonden (zet MTKCLIENT=<map> of installeer 'mtk')"
+            return False, T("mtkclient not found (set MTKCLIENT=<folder> or install 'mtk')",
+                            "mtkclient niet gevonden (zet MTKCLIENT=<map> of installeer 'mtk')")
         return True, "mtkclient: " + (self.map or cmd[0])
 
     def partities(self):
@@ -54,7 +58,7 @@ class MediaTek(Backend):
         code, uit = draai(cmd, cwd, live=False)
         lijst = parse_gpt(uit)
         if code != 0 or not lijst:
-            raise RuntimeError("partitietabel lezen mislukt:\n" + uit[-800:])
+            raise RuntimeError(T("reading the partition table failed:\n", "partitietabel lezen mislukt:\n") + uit[-800:])
         return lijst
 
     def lees(self, paren):

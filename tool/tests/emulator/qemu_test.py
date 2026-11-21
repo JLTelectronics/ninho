@@ -19,6 +19,7 @@ import sys
 import tarfile
 import time
 
+os.environ.setdefault("NINHO_LANG", "nl")
 HIER = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(HIER)))
 
@@ -317,7 +318,7 @@ def scenario_linux(a, werk, scherm):
     e.start(initrd, disk)
     try:
         uit = []
-        if e.wacht("ninho: scherm:", 300):
+        if e.wacht("ninho: screen:", 300):
             time.sleep(0.7)
             uit.append("startscherm: %s" % e.foto("linux-startscherm"))
         ok = e.wacht("NINHO-TEST: ALPINE")
@@ -336,24 +337,24 @@ def scenario_menu(a, werk, scherm, toetsen, verwacht):
     e.start(initrd, disk)
     try:
         uit = []
-        if not e.wacht("ninho: menu klaar", 300):
+        if not e.wacht("ninho: menu ready", 300):
             return False, ["menu verscheen niet"]
         time.sleep(1)
         uit.append("menu: %s" % e.foto(naam + "-1"))
         for i, t in enumerate(toetsen):
-            voor = e.tekst().count("ninho: invoer: type")
+            voor = e.tekst().count("ninho: input: type")
             for poging in range(3):
                 e.m.cmd("sendkey " + t)
                 eind = time.time() + 2
-                while time.time() < eind and e.tekst().count("ninho: invoer: type") == voor:
+                while time.time() < eind and e.tekst().count("ninho: input: type") == voor:
                     time.sleep(0.2)
-                if e.tekst().count("ninho: invoer: type") > voor or "ninho: keuze" in e.tekst():
+                if e.tekst().count("ninho: input: type") > voor or "ninho: choice" in e.tekst():
                     break
                 uit.append("LET OP: toets '%s' niet gezien door Ninho, opnieuw verstuurd" % t)
             time.sleep(2)
             uit.append("na '%s': %s" % (t, e.foto("%s-%d" % (naam, i + 2))))
         ok = e.wacht(verwacht, 240)
-        keuze = [r for r in e.tekst().splitlines() if "ninho: keuze" in r or "NINHO-TEST" in r or "herstel" in r]
+        keuze = [r for r in e.tekst().splitlines() if "ninho: choice" in r or "NINHO-TEST" in r or "recovery" in r]
         uit += [r.strip()[-110:] for r in keuze[-3:]]
         return ok, uit
     finally:
@@ -453,7 +454,7 @@ def scenario_android_container(a, werk, scherm):
         e = Emulator(a, werk, "android-%d" % ronde)
         e.start(initrd, disk)
         try:
-            gelukt = e.wacht("opstart nummer %d" % ronde, 400) and e.wacht("opnieuw opstarten", 200)
+            gelukt = e.wacht("opstart nummer %d" % ronde, 400) and e.wacht("rebooting", 200)
             ok = ok and gelukt
             uit += ["ronde %d: %s" % (ronde, r.split("NINHO-TEST: ")[-1].split("ninho: ")[-1].strip()[:110])
                     for r in e.tekst().splitlines() if "NINHO-TEST: GSI" in r or "ninho: android" in r]
@@ -487,17 +488,17 @@ def scenario_touch(a, werk, scherm):
     opties = ["android", "linux", "herstel"]
     initrd, disk = bouw(a, werk, "touch", opties, gsi=True, linux=True, scherm=scherm, standaard="android",
                         timeout=60, touch_max=32767)
-    _, vakken = sch.menu(scherm[0], scherm[1], [bouwen.LABELS[o] for o in opties], 0)
+    _, vakken = sch.menu(scherm[0], scherm[1], [bouwen.labels()[o] for o in opties], 0)
     y0, y1 = vakken[2]
     e = Emulator(a, werk, "touch")
     e.start(initrd, disk)
     try:
-        if not e.wacht("ninho: menu klaar", 300):
+        if not e.wacht("ninho: menu ready", 300):
             return False, ["menu verscheen niet"]
         time.sleep(1)
         e.q.tik(16384, (y0 + y1) // 2 * 32767 // scherm[1])
-        ok = e.wacht("herstelmodus", 120)
-        regels = [r.strip()[-90:] for r in e.tekst().splitlines() if "ninho: invoer" in r or "ninho: keuze" in r]
+        ok = e.wacht("recovery mode", 120)
+        regels = [r.strip()[-90:] for r in e.tekst().splitlines() if "ninho: input" in r or "ninho: choice" in r]
         if ok:
             time.sleep(2)
             regels.append("scherm: %s" % e.foto("touch-herstel"))
@@ -728,7 +729,7 @@ def scenario_linux_echt(a, werk, scherm):
     e = Emulator(a, werk, "linux-echt")
     e.start(initrd, disk)
     try:
-        ok = e.wacht("ninho-linux: usb-shell gestart", 300)
+        ok = e.wacht("ninho-linux: usb shell started", 300)
         t = e.tekst()
         regels = meldingen + [r.strip()[-100:] for r in t.splitlines()
                               if "ninho: usb" in r or "ninho-linux" in r or "linux: start" in r]
@@ -796,8 +797,8 @@ def scenario_android_kapot(a, werk, scherm):
     e = Emulator(a, werk, "android-kapot")
     e.start(initrd, disk)
     try:
-        ok = e.wacht("herstelmodus", 300) and "geen /system/bin/init" in e.tekst()
-        regels = [r.strip()[-100:] for r in e.tekst().splitlines() if "ninho: android" in r or "herstelmodus" in r]
+        ok = e.wacht("recovery mode", 300) and "no /system/bin/init" in e.tekst()
+        regels = [r.strip()[-100:] for r in e.tekst().splitlines() if "ninho: android" in r or "recovery mode" in r]
         if ok:
             time.sleep(2)
             regels.append("scherm: %s" % e.foto("android-kapot"))
@@ -843,7 +844,7 @@ def main():
         elif s == "android-kapot":
             ok, info = scenario_android_kapot(a, a.werk, scherm)
         elif s == "herstel":
-            ok, info = scenario_menu(a, a.werk, scherm, ["up", "ret"], "herstelmodus")
+            ok, info = scenario_menu(a, a.werk, scherm, ["up", "ret"], "recovery mode")
         else:
             print("onbekend scenario: " + s)
             continue

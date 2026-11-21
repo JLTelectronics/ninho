@@ -1,6 +1,8 @@
 import os
 import sys
 
+from .taal import T
+
 _TTY = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 
 
@@ -27,7 +29,8 @@ BANNER = r"""
 
 def banner(versie):
     print(O + B + BANNER + X)
-    print("   " + DIM + "open bootloader-tool  ·  v" + versie + "  ·  jouw toestel, jouw keuze" + X)
+    print("   " + DIM + T("open bootloader tool", "open bootloader-tool") + "  ·  v" + versie + "  ·  " +
+          T("your device, your choice", "jouw toestel, jouw keuze") + X)
 
 
 def kop(s):
@@ -84,8 +87,10 @@ def _input(tekst):
         return ""
 
 
-def menu(titel, opties, terug="Terug"):
+def menu(titel, opties, terug=None):
     """opties: lijst van (sleutel, tekst[, uitleg]). Geeft de sleutel terug, of None voor terug."""
+    if terug is None:
+        terug = T("Back", "Terug")
     kop(titel)
     for i, o in enumerate(opties, 1):
         uitleg = (DIM + "  — " + o[2] + X) if len(o) > 2 and o[2] else ""
@@ -93,7 +98,7 @@ def menu(titel, opties, terug="Terug"):
     if terug:
         print("     " + DIM + " 0  " + terug + X)
     while True:
-        k = _input("\n   " + O + B + "➜" + X + " keuze: ").strip().lower()
+        k = _input("\n   " + O + B + "➜" + X + " " + T("choice", "keuze") + ": ").strip().lower()
         if k in ("0", "q", "") and terug:
             return None
         if k.isdigit() and 1 <= int(k) <= len(opties):
@@ -101,7 +106,7 @@ def menu(titel, opties, terug="Terug"):
         for o in opties:
             if k == str(o[0]).lower():
                 return o[0]
-        fout("kies een nummer uit de lijst")
+        fout(T("choose a number from the list", "kies een nummer uit de lijst"))
 
 
 def vraag(tekst, standaard=""):
@@ -116,17 +121,18 @@ def vraag_pad(tekst, standaard="", moet_bestaan=True):
             return None
         if not moet_bestaan or os.path.exists(p):
             return p
-        fout("bestaat niet: " + p)
+        fout(T("does not exist: ", "bestaat niet: ") + p)
 
 
 def vraag_ja(tekst):
-    k = _input("\n   " + O + B + "➜" + X + " " + tekst + " [" + B + "j" + X + "/n]: ").strip().lower()
+    k = _input("\n   " + O + B + "➜" + X + " " + tekst + " [" + B + T("y", "j") + X + "/n]: ").strip().lower()
     return k in ("j", "ja", "y", "yes")
 
 
-def bevestig_typen(tekst, woord="JA"):
+def bevestig_typen(tekst, woord=None):
+    woord = woord or T("YES", "JA")
     print("\n   " + RD + B + "⚠  " + tekst + X)
-    return _input("   Typ " + B + woord + X + " om door te gaan: ").strip() == woord
+    return _input("   " + T("Type %s to continue: ", "Typ %s om door te gaan: ") % (B + woord + X)).strip() == woord
 
 
 def mb(n):

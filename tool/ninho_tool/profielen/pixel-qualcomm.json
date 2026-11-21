@@ -14,12 +14,22 @@
       "barbet"
     ]
   },
-  "notities": [
-    "Officieel ontgrendelen: Ontwikkelaarsopties > OEM-ontgrendeling, dan 'fastboot flashing unlock' (wist alles).",
-    "Testopstarten zonder flashen kan met 'fastboot boot' (getest op de Pixel 5 met Lume Pure).",
-    "Modules volgen Android's modprobe-regels: op de Pixel 5 hangt het toestel anders (softdep qcom_pdc pre: watchdog_v2).",
-    "Scherm: msm_drm heeft dsi_display0 van de kernel-opdrachtregel nodig; Ninho geeft die door bij het laden.",
-    "Pixel 3 en ouder worden niet ondersteund (die starten zonder ramdisk-init).",
-    "Ninho overschrijft userdata. Terug: originele boot flashen (de tool kan dat) en daarna 'fastboot -w'."
-  ]
+  "notities": {
+    "en": [
+      "Unlock officially: Developer options > OEM unlocking, then 'fastboot flashing unlock' (wipes everything).",
+      "Test-booting without flashing works with 'fastboot boot' (tested on the Pixel 5 with Lume Pure).",
+      "Modules follow Android's modprobe rules: otherwise the Pixel 5 hangs (softdep qcom_pdc pre: watchdog_v2).",
+      "Screen: msm_drm needs dsi_display0 from the kernel command line; Ninho passes it when loading.",
+      "Pixel 3 and older are not supported (they start without a ramdisk init).",
+      "Ninho overwrites userdata. Back: flash the original boot (the tool can do this), then 'fastboot -w'."
+    ],
+    "nl": [
+      "Officieel ontgrendelen: Ontwikkelaarsopties > OEM-ontgrendeling, dan 'fastboot flashing unlock' (wist alles).",
+      "Testopstarten zonder flashen kan met 'fastboot boot' (getest op de Pixel 5 met Lume Pure).",
+      "Modules volgen Android's modprobe-regels: op de Pixel 5 hangt het toestel anders (softdep qcom_pdc pre: watchdog_v2).",
+      "Scherm: msm_drm heeft dsi_display0 van de kernel-opdrachtregel nodig; Ninho geeft die door bij het laden.",
+      "Pixel 3 en ouder worden niet ondersteund (die starten zonder ramdisk-init).",
+      "Ninho overschrijft userdata. Terug: originele boot flashen (de tool kan dat) en daarna 'fastboot -w'."
+    ]
+  }
 }

@@ -75,7 +75,7 @@ def _maat(w, h, rond):
     return vak, schaal
 
 
-def menu(w, h, opties, gekozen, rond=False, titel="NINHO", voet="vol +/- kiezen, power starten"):
+def menu(w, h, opties, gekozen, rond=False, titel="NINHO", voet="vol +/- to choose, power to start"):
     c = Canvas(w, h)
     vak, s = _maat(w, h, rond)
     regel = F.FONT_H * s

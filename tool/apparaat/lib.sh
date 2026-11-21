@@ -18,7 +18,7 @@ scherm_aan() {
   done
   echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
   g=/sys/class/graphics/fb0
-  [ -e $g ] && log "scherm: $(cat $g/virtual_size 2>/dev/null) $(cat $g/bits_per_pixel 2>/dev/null)bpp stride=$(cat $g/stride 2>/dev/null) modus=$(head -n 1 $g/modes 2>/dev/null) naam=$(cat $g/name 2>/dev/null)"
+  [ -e $g ] && log "screen: $(cat $g/virtual_size 2>/dev/null) $(cat $g/bits_per_pixel 2>/dev/null)bpp stride=$(cat $g/stride 2>/dev/null) mode=$(head -n 1 $g/modes 2>/dev/null) name=$(cat $g/name 2>/dev/null)"
 }
 
 vind_partitie() {
@@ -94,17 +94,17 @@ laad_modules() {
   touch $T/modules-geladen
   if [ -n "$USB_VASTHOUDEN" ]; then
     for o in /sys/bus/platform/devices/*.usb/driver_override; do
-      [ -e "$o" ] && echo none > "$o" 2>/dev/null && log "usb: controller ${o%/*} vastgehouden (profiel)"
+      [ -e "$o" ] && echo none > "$o" 2>/dev/null && log "usb: controller ${o%/*} held back (profile)"
     done
   fi
   mod_bereid
   while read -r m; do
     [ -n "$m" ] || continue
     k=$(mod_n "$m")
-    grep -qx "$k" $T/m.blok && { log "module: $k overgeslagen (blocklist)"; continue; }
+    grep -qx "$k" $T/m.blok && { log "module: $k skipped (blocklist)"; continue; }
     mod_laad "$k"
   done < "$M/modules.load"
-  log "modules: $(wc -l < $T/m.ok 2>/dev/null || echo 0) geladen (libmodprobe-volgorde)"
+  log "modules: $(wc -l < $T/m.ok 2>/dev/null || echo 0) loaded (libmodprobe order)"
   mdev -s 2>/dev/null
 }
 
@@ -170,7 +170,7 @@ stop_achtergrond() {
 
 origineel() {
   stop_achtergrond
-  [ -e /init.stock ] || { log "geen /init.stock"; herstel_shell; }
+  [ -e /init.stock ] || { log "no /init.stock"; herstel_shell; }
   cd /
   umount -l /tmp /dev /sys /proc 2>/dev/null
   exec /init.stock "$@"
@@ -181,9 +181,9 @@ fb_klaar() {
   [ -e $FB ] || FB=/dev/graphics/fb0
   [ -e $FB ] || return 1
   bpp=$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)
-  [ -z "$bpp" ] || [ "$bpp" = "$SCHERM_BPP" ] || { log "fb heeft ${bpp}bpp, verwacht $SCHERM_BPP"; return 1; }
+  [ -z "$bpp" ] || [ "$bpp" = "$SCHERM_BPP" ] || { log "fb has ${bpp}bpp, expected $SCHERM_BPP"; return 1; }
   vs=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)
-  [ -z "$vs" ] || [ "${vs%%,*}" = "$SCHERM_W" ] || { log "fb is ${vs%%,*} breed, profiel zegt $SCHERM_W: geen beeld"; return 1; }
+  [ -z "$vs" ] || [ "${vs%%,*}" = "$SCHERM_W" ] || { log "fb is ${vs%%,*} wide, profile says $SCHERM_W: no picture"; return 1; }
   return 0
 }
 
@@ -229,7 +229,7 @@ invoer_start() {
     [ -e "$e" ] || continue
     invoer_lezer "$e" > $T/invoer &
     echo $! >> $T/achtergrond
-    log "invoer: lezer voor $e ($(cat /sys/class/input/${e##*/}/device/name 2>/dev/null))"
+    log "input: reader for $e ($(cat /sys/class/input/${e##*/}/device/name 2>/dev/null))"
   done
 }
 
@@ -265,12 +265,12 @@ menu_kiezen() {
   i=0; n=0
   for o in $OPTIES; do [ "$o" = "$STANDAARD" ] && i=$n; n=$((n + 1)); done
   toon "menu_$i"
-  log "menu klaar: $OPTIES (standaard $STANDAARD, ${TIMEOUT:-8}s)"
+  log "menu ready: $OPTIES (default $STANDAARD, ${TIMEOUT:-8}s)"
   over=${TIMEOUT:-8}; aan=1; ty=0
   while :; do
     if read -t 1 -u 3 typ code waarde; then
       aan=0
-      [ "$typ" = 0 ] || log "invoer: type=$typ code=$code waarde=$waarde"
+      [ "$typ" = 0 ] || log "input: type=$typ code=$code value=$waarde"
       case "$typ:$code:$waarde" in
         1:114:1|1:114:2|1:108:1|1:108:2) i=$(( (i + 1) % N )); toon "menu_$i" ;;
         1:115:1|1:115:2|1:103:1|1:103:2) i=$(( (i + N - 1) % N )); toon "menu_$i" ;;
@@ -293,8 +293,8 @@ usb_netwerk() {
   G=/sys/kernel/config/usb_gadget/ninho
   mkdir -p /sys/kernel/config 2>/dev/null
   mount -t configfs none /sys/kernel/config 2>/dev/null
-  [ -d /sys/kernel/config/usb_gadget ] || { log "usb: geen USB-gadgetondersteuning"; return 1; }
-  [ -n "$(ls /sys/class/udc 2>/dev/null)" ] || { log "usb: geen USB-poort in apparaatmodus (UDC)"; return 1; }
+  [ -d /sys/kernel/config/usb_gadget ] || { log "usb: no USB gadget support"; return 1; }
+  [ -n "$(ls /sys/class/udc 2>/dev/null)" ] || { log "usb: no USB port in device mode (UDC)"; return 1; }
   mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ecm.0 2>/dev/null || return 1
   echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
   echo Ninho > $G/strings/0x409/manufacturer; echo "$1" > $G/strings/0x409/product
@@ -304,11 +304,11 @@ usb_netwerk() {
   for rs in /sys/class/usb_role/*/role; do echo device > "$rs" 2>/dev/null; done
   sleep 2
   ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up 2>/dev/null
-  log "usb: netwerk klaar op 10.0.0.1 ($1)"
+  log "usb: network ready on 10.0.0.1 ($1)"
 }
 
 herstel_shell() {
-  log "herstelmodus: telnet op 10.0.0.1 (alleen via USB)"
-  usb_netwerk "Ninho herstel" && telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
+  log "recovery mode: telnet on 10.0.0.1 (USB only)"
+  usb_netwerk "Ninho recovery" && telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
   while :; do sleep 3600; done
 }

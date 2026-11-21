@@ -9,6 +9,8 @@ import tarfile
 import tempfile
 import unittest
 
+os.environ["NINHO_LANG"] = "nl"
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ninho_tool import bootimg, bouwen, cpio, lpmeta, profiel, scherm, schijf, sparse  # noqa: E402

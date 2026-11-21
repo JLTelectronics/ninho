@@ -6,6 +6,7 @@ import shutil
 import time
 
 from . import profiel, ui
+from .taal import T
 
 MANIFEST = "MANIFEST.sha256"
 INFO = "ninho-backup.json"
@@ -23,9 +24,9 @@ def maak(backend, prof, map_, partities, met_userdata=False):
     os.makedirs(map_, exist_ok=True)
     lijst = [p for p in partities if met_userdata or p.naam != "userdata"]
     paren = [(p.naam, os.path.join(map_, p.naam + ".img")) for p in lijst]
-    ui.bezig("%d partities lezen (%s)" % (len(paren), ui.mb(sum(p.grootte for p in lijst))))
+    ui.bezig(T("reading %d partitions (%s)", "%d partities lezen (%s)") % (len(paren), ui.mb(sum(p.grootte for p in lijst))))
     if not backend.lees(paren):
-        raise RuntimeError("uitlezen mislukt")
+        raise RuntimeError(T("reading failed", "uitlezen mislukt"))
     uniek = os.path.join(map_, "uniek")
     os.makedirs(uniek, exist_ok=True)
     for naam, pad in paren:
@@ -36,7 +37,7 @@ def maak(backend, prof, map_, partities, met_userdata=False):
                    "partities": [{"naam": p.naam, "start": p.start, "grootte": p.grootte} for p in partities],
                    "met_userdata": met_userdata}, f, indent=2)
     n = schrijf_manifest(map_)
-    ui.ok("back-up klaar: %d bestanden met controlegetal" % n)
+    ui.ok(T("backup ready: %d files with checksum", "back-up klaar: %d bestanden met controlegetal") % n)
     return controleer(map_)
 
 
@@ -60,7 +61,7 @@ def info(map_):
 def controleer(map_):
     m = os.path.join(map_, MANIFEST)
     if not os.path.isfile(m) or not os.path.isfile(os.path.join(map_, INFO)):
-        ui.fout("geen Ninho-back-up in " + map_)
+        ui.fout(T("no Ninho backup in ", "geen Ninho-back-up in ") + map_)
         return False
     goed = True
     n = 0
@@ -71,33 +72,33 @@ def controleer(map_):
         h, rel = regel.strip().split("  ", 1)
         pad = os.path.join(map_, rel)
         if not os.path.isfile(pad):
-            ui.fout("ontbreekt: " + rel)
+            ui.fout(T("missing: ", "ontbreekt: ") + rel)
             goed = False
             continue
         naam = os.path.basename(rel)[:-4]
         if naam in verwacht and verwacht[naam] and os.path.getsize(pad) != verwacht[naam]:
-            ui.fout("verkeerde grootte: " + rel)
+            ui.fout(T("wrong size: ", "verkeerde grootte: ") + rel)
             goed = False
         if sha256(pad) != h:
-            ui.fout("controlegetal klopt niet: " + rel)
+            ui.fout(T("checksum does not match: ", "controlegetal klopt niet: ") + rel)
             goed = False
         n += 1
     for naam in verwacht:
         if profiel.is_uniek(naam) and not os.path.isfile(os.path.join(map_, "uniek", naam + ".img")):
-            ui.fout("unieke partitie niet apart bewaard: " + naam)
+            ui.fout(T("unique partition not kept separately: ", "unieke partitie niet apart bewaard: ") + naam)
             goed = False
     if goed:
-        ui.ok("back-up gecontroleerd: %d bestanden in orde" % n)
+        ui.ok(T("backup verified: %d files OK", "back-up gecontroleerd: %d bestanden in orde") % n)
     return goed
 
 
 def terugzetten(backend, map_, namen):
     if not controleer(map_):
-        raise RuntimeError("back-up is niet in orde; terugzetten geweigerd")
+        raise RuntimeError(T("backup is not OK; restore refused", "back-up is niet in orde; terugzetten geweigerd"))
     paren = []
     for naam in namen:
         pad = os.path.join(map_, naam + ".img")
         if not os.path.isfile(pad):
-            raise RuntimeError("niet in de back-up: " + naam)
+            raise RuntimeError(T("not in the backup: ", "niet in de back-up: ") + naam)
         paren.append((naam, pad))
     return backend.schrijf(paren)

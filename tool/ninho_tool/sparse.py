@@ -1,5 +1,6 @@
 """Android sparse images (zoals veel GSI's) omzetten naar gewone (raw) images."""
 import struct
+from .taal import T
 
 MAGIC = 0xED26FF3A
 RAW, FILL, DONT_CARE, CRC32 = 0xCAC1, 0xCAC2, 0xCAC3, 0xCAC4
@@ -16,7 +17,7 @@ def naar_raw(bron, doel, voortgang=None):
         kop = f.read(28)
         magic, major, minor, fhs, chs, blk, totblk, totchunk, _ = struct.unpack("<IHHHHIIII", kop)
         if magic != MAGIC or major != 1:
-            raise ValueError("geen Android sparse image")
+            raise ValueError(T("not an Android sparse image", "geen Android sparse image"))
         f.seek(fhs)
         for n in range(totchunk):
             ch = f.read(chs)
@@ -28,7 +29,7 @@ def naar_raw(bron, doel, voortgang=None):
                 while rest:
                     b = f.read(min(rest, 1 << 22))
                     if not b:
-                        raise ValueError("sparse image is afgekapt")
+                        raise ValueError(T("sparse image is truncated", "sparse image is afgekapt"))
                     o.write(b)
                     rest -= len(b)
             elif typ == FILL:
@@ -40,7 +41,7 @@ def naar_raw(bron, doel, voortgang=None):
             elif typ == CRC32:
                 f.read(4)
             else:
-                raise ValueError("onbekend sparse-chunktype 0x%x" % typ)
+                raise ValueError(T("unknown sparse chunk type 0x%x", "onbekend sparse-chunktype 0x%x") % typ)
             if voortgang and totchunk:
                 voortgang(100 * (n + 1) // totchunk)
         o.truncate(totblk * blk)

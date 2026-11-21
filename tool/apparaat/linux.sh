@@ -1,11 +1,11 @@
 L=$(losetup -f)
 if ! losetup -o "$LINUX_OFF" "$L" "$DEV"; then
-  log "linux: losetup mislukt"
+  log "linux: losetup failed"
   return 1
 fi
 mkdir -p /mnt/root
 if ! mount -t ext4 -o noatime "$L" /mnt/root; then
-  log "linux: ext4 koppelen mislukt"
+  log "linux: mounting ext4 failed"
   losetup -d "$L"
   return 1
 fi
@@ -14,7 +14,7 @@ for p in /sbin/init /lib/systemd/systemd /usr/lib/systemd/systemd /bin/sh; do
   if [ -x "/mnt/root$p" ] || [ -L "/mnt/root$p" ]; then START=$p; break; fi
 done
 if [ -z "$START" ]; then
-  log "linux: geen init gevonden in het image"
+  log "linux: no init found in the image"
   umount /mnt/root; losetup -d "$L"
   return 1
 fi

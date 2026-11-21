@@ -4,6 +4,7 @@ import gzip
 import shutil
 import struct
 import subprocess
+from .taal import T
 
 MAGIC = b"ANDROID!"
 LZ4_LEGACY = b"\x02\x21\x4c\x18"
@@ -16,7 +17,7 @@ def _rond(n, page):
 class BootImage:
     def __init__(self, data):
         if data[:8] != MAGIC:
-            raise ValueError("geen Android boot-image (magic ANDROID! ontbreekt)")
+            raise ValueError(T("not an Android boot image (magic ANDROID! missing)", "geen Android boot-image (magic ANDROID! ontbreekt)"))
         self.data = data
         self.versie = struct.unpack_from("<I", data, 40)[0]
         if self.versie >= 3:
@@ -29,7 +30,7 @@ class BootImage:
             (self.kernel_size, _, self.ramdisk_size, _, self.second_size, _, _, self.page,
              _, _) = struct.unpack_from("<10I", data, 8)
             if self.versie > 2 or self.page not in (2048, 4096, 8192, 16384):
-                raise ValueError("onbekende boot-image-header (versie %d, page %d)" % (self.versie, self.page))
+                raise ValueError(T("unknown boot image header (version %d, page %d)", "onbekende boot-image-header (versie %d, page %d)") % (self.versie, self.page))
             self.dtbo_size = struct.unpack_from("<I", data, 1632)[0] if self.versie >= 1 else 0
             self.dtb_size = struct.unpack_from("<I", data, 1648)[0] if self.versie >= 2 else 0
             self.sig_size = 0
@@ -73,10 +74,10 @@ def ramdisk_soort(rd):
 
 def _lz4(args, data):
     if not shutil.which("lz4"):
-        raise RuntimeError("deze ramdisk is lz4-gecomprimeerd; installeer 'lz4' (brew install lz4 / apt install lz4)")
+        raise RuntimeError(T("this ramdisk is lz4-compressed; install 'lz4' (brew install lz4 / apt install lz4)", "deze ramdisk is lz4-gecomprimeerd; installeer 'lz4' (brew install lz4 / apt install lz4)"))
     r = subprocess.run(["lz4"] + args, input=data, capture_output=True)
     if r.returncode != 0:
-        raise RuntimeError("lz4 mislukt: " + r.stderr.decode(errors="replace")[:200])
+        raise RuntimeError(T("lz4 failed: ", "lz4 mislukt: ") + r.stderr.decode(errors="replace")[:200])
     return r.stdout
 
 
@@ -88,7 +89,7 @@ def uitpakken(rd):
         return _lz4(["-d", "-c"], rd), soort
     if soort == "cpio":
         return rd, soort
-    raise ValueError("onbekende ramdisk-compressie")
+    raise ValueError(T("unknown ramdisk compression", "onbekende ramdisk-compressie"))
 
 
 def inpakken(cpio_data, soort):

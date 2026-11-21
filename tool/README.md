@@ -12,17 +12,20 @@ unlocked officially (fastboot, Samsung download mode).
 ./ninho
 ```
 
-The interface is in Dutch for now. First real test on the DASH01: see [AAN-DE-SLAG.md](AAN-DE-SLAG.md) (Dutch).
+The interface is in English by default and also in Dutch (`NINHO_LANG=nl ./ninho`, or menu 9
+"Language / Taal"); the screens on the device follow the language of the build. First real test on the DASH01:
+[GETTING-STARTED.md](GETTING-STARTED.md) (Nederlands: [AAN-DE-SLAG.md](AAN-DE-SLAG.md)).
 
 ## Command line
 Without arguments `./ninho` starts the menu. With arguments it builds files for scripts (it never writes to a
 device from the command line):
 ```sh
-./ninho profielen
-./ninho bouw-boot --bron init_boot.img --busybox busybox-aarch64 --profiel pixel-tensor --modus linux --uit ninho-boot.img
-./ninho bouw-linux --bron alpine-minirootfs.tar.gz --uit linux.ext4
-./ninho schijf --linux linux.ext4 --userdata-mb 50000 --uit ninho-schijf.img
-./ninho profiel-uit-log --log dmesg.txt --naam "mijn tablet" --uit mijn-tablet.json
+./ninho profiles
+./ninho build-boot --bron init_boot.img --busybox busybox-aarch64 --profiel pixel-tensor --modus linux --uit ninho-boot.img
+./ninho build-linux --bron alpine-minirootfs.tar.gz --busybox busybox-aarch64 --uit linux.ext4
+./ninho disk --linux linux.ext4 --userdata-mb 50000 --uit ninho-schijf.img
+./ninho profile-from-log --log dmesg.txt --naam "my tablet" --uit my-tablet.json
+./ninho --lang nl profielen           # Dutch output; the Dutch command names (bouw-boot, ...) also work
 ```
 
 ## What it looks like

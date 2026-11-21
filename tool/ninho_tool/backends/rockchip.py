@@ -3,6 +3,7 @@ import os
 import re
 
 from . import Backend, Partitie, draai, which
+from ..taal import T
 
 SECTOR = 512
 PPT_REGEL = re.compile(r"^\s*(\d+)\s+([0-9a-fA-F]+)\s+(\S+)\s*$")
@@ -31,11 +32,13 @@ def parse_ppt(tekst, totaal_sectoren=None):
 class Rockchip(Backend):
     naam = "Rockchip (MaskROM/Loader, rkdeveloptool)"
     chip = "rockchip"
-    uitleg_verbinden = [
-        "Zet het toestel uit.",
-        "Houd de herstelknop (pin-gaatje) ingedrukt en sluit USB aan: Loader-modus.",
-        "Lege of kapotte opslag gaat vanzelf in MaskROM; dan is een loader nodig (NINHO_RK_LOADER).",
-    ]
+    @property
+    def uitleg_verbinden(self):
+        return [T("Switch the device off.", "Zet het toestel uit."),
+                T("Hold the recovery button (pinhole) and plug in USB: Loader mode.",
+                  "Houd de herstelknop (pin-gaatje) ingedrukt en sluit USB aan: Loader-modus."),
+                T("Empty or broken storage goes to MaskROM by itself; then a loader is needed (NINHO_RK_LOADER).",
+                  "Lege of kapotte opslag gaat vanzelf in MaskROM; dan is een loader nodig (NINHO_RK_LOADER).")]
 
     def __init__(self):
         self.tool = which("rkdeveloptool")
@@ -43,7 +46,7 @@ class Rockchip(Backend):
 
     def beschikbaar(self):
         if not self.tool:
-            return False, "rkdeveloptool niet gevonden (github.com/rockchip-linux/rkdeveloptool)"
+            return False, T("rkdeveloptool not found", "rkdeveloptool niet gevonden") + " (github.com/rockchip-linux/rkdeveloptool)"
         return True, "rkdeveloptool: " + self.tool
 
     def _maskrom(self):
@@ -53,9 +56,10 @@ class Rockchip(Backend):
     def _klaar(self):
         if self._maskrom():
             if not self.loader:
-                raise RuntimeError("toestel staat in MaskROM: zet NINHO_RK_LOADER=<pad naar *_loader.bin>")
+                raise RuntimeError(T("device is in MaskROM: set NINHO_RK_LOADER=<path to *_loader.bin>",
+                                     "toestel staat in MaskROM: zet NINHO_RK_LOADER=<pad naar *_loader.bin>"))
             if draai([self.tool, "db", self.loader])[0] != 0:
-                raise RuntimeError("loader laden mislukt")
+                raise RuntimeError(T("loading the loader failed", "loader laden mislukt"))
 
     def partities(self):
         self._klaar()
@@ -64,14 +68,14 @@ class Rockchip(Backend):
         code, uit = draai([self.tool, "ppt"], live=False)
         lijst = parse_ppt(uit, int(m.group(1)) if m else None)
         if code != 0 or not lijst:
-            raise RuntimeError("partitietabel lezen mislukt:\n" + uit[-800:])
+            raise RuntimeError(T("reading the partition table failed:\n", "partitietabel lezen mislukt:\n") + uit[-800:])
         return lijst
 
     def _zoek(self, naam):
         for p in self.partities():
             if p.naam == naam:
                 return p
-        raise RuntimeError("partitie %s niet gevonden" % naam)
+        raise RuntimeError(T("partition %s not found", "partitie %s niet gevonden") % naam)
 
     def lees(self, paren):
         for naam, doel in paren:
@@ -84,7 +88,7 @@ class Rockchip(Backend):
         for naam, bron in paren:
             p = self._zoek(naam)
             if os.path.getsize(bron) > p.grootte:
-                raise RuntimeError("%s is groter dan partitie %s" % (bron, naam))
+                raise RuntimeError(T("%s is larger than partition %s", "%s is groter dan partitie %s") % (bron, naam))
             if draai([self.tool, "wl", str(p.start // SECTOR), bron])[0] != 0:
                 return False
         return True

@@ -9,6 +9,8 @@ import sys
 import tarfile
 import tempfile
 import unittest
+
+os.environ["NINHO_LANG"] = "nl"
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -161,6 +163,29 @@ class Installatie(unittest.TestCase):
         self.assertEqual(h(os.path.join(self.dev, "nvdata")), self.nv)
         with open(os.path.join(self.dev, "userdata"), "rb") as f:
             self.assertEqual(f.read(16 * MB), b"\0" * (16 * MB))
+
+    def test_engels(self):
+        os.environ["NINHO_LANG"] = "en"
+        try:
+            uit = self.sessie(["1"], hoofd.verbinden)
+            self.assertIn("partitions found", uit)
+            self.assertIn("DASH01 (MT6771, round 480x480)", uit)
+            self.assertIn("Linux: works with the original boot_a", uit)
+            self.sessie([os.path.join(self.t, "backup"), "n"], hoofd.maak_backup)
+            uit = self.sessie(["2", "n", os.path.join(self.t, "bb"), "n", self.tar, "64", "JA"], hoofd.installeren)
+            self.assertIn("Dry run: this will be written", uit)
+            self.assertIn("nothing written", uit, "JA mag in het Engels niet als bevestiging tellen")
+            uit = self.sessie(["2", "n", os.path.join(self.t, "bb"), "n", self.tar, "64", "YES"], hoofd.installeren)
+            self.assertIn("Ninho installed", uit, uit)
+            with open(os.path.join(self.dev, "boot_a"), "rb") as f:
+                bi = bootimg.BootImage(f.read())
+            entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+            self.assertIn("ninho/scherm/start_linux.gz", entries)
+            uit = self.sessie([os.path.join(self.t, "backup"), "YES"], hoofd.terugzetten)
+            self.assertIn("Restored", uit, uit)
+            self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)
+        finally:
+            os.environ["NINHO_LANG"] = "nl"
 
     def test_installeren_zonder_backup_geweigerd(self):
         self.sessie(["1"], hoofd.verbinden)

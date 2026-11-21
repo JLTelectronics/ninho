@@ -24,14 +24,25 @@
       "tegu"
     ]
   },
-  "notities": [
-    "Officieel ontgrendelen: Ontwikkelaarsopties > OEM-ontgrendeling, dan 'fastboot flashing unlock' (wist alles).",
-    "Pixel 7 en nieuwer: ramdisk in init_boot; de bootloader neemt die ook bij 'fastboot boot', dus testopstarten zonder flashen kan niet.",
-    "De AVB-gegevens van het origineel blijven staan; een ontgrendelde bootloader accepteert de gewijzigde hash (oranje waarschuwing bij elke start).",
-    "USB-controller wordt vastgehouden: de dwc3-PHY crasht anders (s2mpu zonder pKVM). Daardoor geen USB-shell op 10.0.0.1.",
-    "Scherm: alleen DRM, geen framebuffer. Het menu werkt zonder beeld: volume kiest, power start.",
-    "Slots: zonder Android dat de start als geslaagd markeert, stopt de Pixel na 3 starts in fastboot. Oplossen: 'fastboot --set-active=<slot>'.",
-    "Ninho overschrijft userdata. Terug: originele init_boot flashen (de tool kan dat) en daarna 'fastboot -w'."
-  ],
+  "notities": {
+    "en": [
+      "Unlock officially: Developer options > OEM unlocking, then 'fastboot flashing unlock' (wipes everything).",
+      "Pixel 7 and newer: ramdisk in init_boot; the bootloader also takes it for 'fastboot boot', so test-booting without flashing is not possible.",
+      "The original AVB data is kept; an unlocked bootloader accepts the changed hash (orange warning at every start).",
+      "The USB controller is held back: otherwise the dwc3 PHY crashes (s2mpu without pKVM). So no USB shell on 10.0.0.1.",
+      "Screen: DRM only, no framebuffer. The menu works without a picture: volume chooses, power starts.",
+      "Slots: without Android marking the boot successful, the Pixel stops in fastboot after 3 starts. Fix: 'fastboot --set-active=<slot>'.",
+      "Ninho overwrites userdata. Back: flash the original init_boot (the tool can do this), then 'fastboot -w'."
+    ],
+    "nl": [
+      "Officieel ontgrendelen: Ontwikkelaarsopties > OEM-ontgrendeling, dan 'fastboot flashing unlock' (wist alles).",
+      "Pixel 7 en nieuwer: ramdisk in init_boot; de bootloader neemt die ook bij 'fastboot boot', dus testopstarten zonder flashen kan niet.",
+      "De AVB-gegevens van het origineel blijven staan; een ontgrendelde bootloader accepteert de gewijzigde hash (oranje waarschuwing bij elke start).",
+      "USB-controller wordt vastgehouden: de dwc3-PHY crasht anders (s2mpu zonder pKVM). Daardoor geen USB-shell op 10.0.0.1.",
+      "Scherm: alleen DRM, geen framebuffer. Het menu werkt zonder beeld: volume kiest, power start.",
+      "Slots: zonder Android dat de start als geslaagd markeert, stopt de Pixel na 3 starts in fastboot. Oplossen: 'fastboot --set-active=<slot>'.",
+      "Ninho overschrijft userdata. Terug: originele init_boot flashen (de tool kan dat) en daarna 'fastboot -w'."
+    ]
+  },
   "usb_vasthouden": true
 }

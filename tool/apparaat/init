@@ -16,11 +16,11 @@ mdev -s 2>/dev/null
 . /ninho/ninho.conf
 . /ninho/lib.sh
 
-log "Ninho $NINHO_VERSIE start${GEEN_DEVTMPFS:+ (geen devtmpfs: /dev gevuld uit /sys)}"
+log "Ninho $NINHO_VERSIE start${GEEN_DEVTMPFS:+ (no devtmpfs: /dev filled from /sys)}"
 DEV=$(zoek_userdata)
 [ -n "$DEV" ] && log "userdata: $DEV"
 if [ -z "$DEV" ] || ! lees_kop "$DEV"; then
-  log "geen Ninho-schijf op userdata: origineel systeem starten"
+  log "no Ninho disk on userdata: starting the original system"
   origineel "$@"
 fi
 
@@ -35,7 +35,7 @@ if [ "$#" -le 2 ] && [ -z "$ALTIJD_MENU" ]; then
 else
   menu_kiezen
 fi
-log "keuze: $KEUZE"
+log "choice: $KEUZE"
 
 case "$KEUZE" in
   linux)

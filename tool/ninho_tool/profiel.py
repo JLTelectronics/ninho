@@ -3,6 +3,8 @@ import json
 import os
 import re
 
+from .taal import T, kies
+
 HIER = os.path.dirname(os.path.abspath(__file__))
 PROFIELMAP = os.path.join(HIER, "profielen")
 
@@ -16,7 +18,7 @@ UNIEK = re.compile(
 
 class Profiel:
     def __init__(self, d):
-        self.naam = d.get("naam", "onbekend toestel")
+        self._naam = d.get("naam", "?")
         self.id = d.get("id", "auto")
         self.chip = d.get("chip", "mediatek")
         self.ramdisk_partitie = d.get("ramdisk_partitie")
@@ -28,15 +30,27 @@ class Profiel:
         self.formaat = s.get("formaat", "bgra8888")
         self.rond = bool(s.get("rond", False))
         self.touch_max_y = int(s.get("touch_max_y", self.hoogte or 0))
-        self.notities = d.get("notities", [])
+        self._notities = d.get("notities", [])
         self.herkenning = d.get("herkenning", {})
 
+    @property
+    def naam(self):
+        return kies(self._naam)
+
+    @naam.setter
+    def naam(self, waarde):
+        self._naam = waarde
+
+    @property
+    def notities(self):
+        return kies(self._notities) or []
+
     def als_dict(self):
-        return {"naam": self.naam, "id": self.id, "chip": self.chip, "ramdisk_partitie": self.ramdisk_partitie,
+        return {"naam": self._naam, "id": self.id, "chip": self.chip, "ramdisk_partitie": self.ramdisk_partitie,
                 "para_bcb": self.para_bcb, "usb_vasthouden": self.usb_vasthouden,
                 "scherm": {"breedte": self.breedte, "hoogte": self.hoogte, "formaat": self.formaat,
                            "rond": self.rond, "touch_max_y": self.touch_max_y},
-                "notities": self.notities}
+                "notities": self._notities}
 
 
 EIGEN = os.path.expanduser(os.environ.get("NINHO_PROFIELEN", "~/ninho-werk/profielen"))
@@ -90,9 +104,10 @@ def kies_ramdisk(partitienamen, voorkeur=None, slot=None):
 
 
 def automatisch(chip, partitienamen, slot=None):
-    return Profiel({"naam": "onbekend %s-toestel" % chip, "id": "auto", "chip": chip,
+    return Profiel({"naam": T("unknown %s device", "onbekend %s-toestel") % chip, "id": "auto", "chip": chip,
                     "ramdisk_partitie": kies_ramdisk(partitienamen, None, slot), "para_bcb": False,
-                    "notities": ["Automatisch profiel: niet getest op dit toestel."]})
+                    "notities": {"en": ["Automatic profile: not tested on this device."],
+                                 "nl": ["Automatisch profiel: niet getest op dit toestel."]}})
 
 
 def is_uniek(naam):

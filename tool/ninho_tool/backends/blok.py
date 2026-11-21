@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from . import Backend, Partitie
+from ..taal import T
 
 
 def parse_gpt(f, grootte=None):
@@ -15,7 +16,7 @@ def parse_gpt(f, grootte=None):
         if kop[:8] == b"EFI PART":
             break
     else:
-        raise RuntimeError("geen GPT-partitietabel gevonden")
+        raise RuntimeError(T("no GPT partition table found", "geen GPT-partitietabel gevonden"))
     lba_tabel, aantal, maat = struct.unpack_from("<QII", kop, 72)
     f.seek(lba_tabel * sector)
     tabel = f.read(aantal * maat)
@@ -49,31 +50,44 @@ def is_gekoppeld(pad):
 
 
 class Blok(Backend):
-    naam = "Blokapparaat (USB-schijf: Allwinner/U-Boot UMS, Raspberry Pi rpiboot, SD-kaart)"
     chip = "blok"
-    vraag_pad = "Pad van het apparaat (Linux bijv. /dev/sdb, macOS bijv. /dev/rdisk4)"
-    uitleg_verbinden = [
-        "Laat de opslag van het toestel als USB-schijf verschijnen: Allwinner via U-Boot 'ums 0 mmc 0',",
-        "Raspberry Pi/CM4 met 'rpiboot', of steek de SD-kaart in een kaartlezer.",
-        "Zoek het pad op (Linux: lsblk, macOS: diskutil list). Vaak is root nodig (sudo).",
-    ]
+
+    @property
+    def naam(self):
+        return T("Block device (USB disk: Allwinner/U-Boot UMS, Raspberry Pi rpiboot, SD card)",
+                 "Blokapparaat (USB-schijf: Allwinner/U-Boot UMS, Raspberry Pi rpiboot, SD-kaart)")
+
+    @property
+    def vraag_pad(self):
+        return T("Path of the device (Linux e.g. /dev/sdb, macOS e.g. /dev/rdisk4)",
+                 "Pad van het apparaat (Linux bijv. /dev/sdb, macOS bijv. /dev/rdisk4)")
+
+    @property
+    def uitleg_verbinden(self):
+        return [T("Make the device's storage show up as a USB disk: Allwinner via U-Boot 'ums 0 mmc 0',",
+                  "Laat de opslag van het toestel als USB-schijf verschijnen: Allwinner via U-Boot 'ums 0 mmc 0',"),
+                T("Raspberry Pi/CM4 with 'rpiboot', or put the SD card in a card reader.",
+                  "Raspberry Pi/CM4 met 'rpiboot', of steek de SD-kaart in een kaartlezer."),
+                T("Look up the path (Linux: lsblk, macOS: diskutil list). Root (sudo) is often needed.",
+                  "Zoek het pad op (Linux: lsblk, macOS: diskutil list). Vaak is root nodig (sudo).")]
 
     def __init__(self):
         self.pad = os.environ.get("NINHO_BLOK")
 
     def beschikbaar(self):
-        return True, "werkt met elk blokapparaat"
+        return True, T("works with any block device", "werkt met elk blokapparaat")
 
     def kies(self, pad):
         if not pad or not os.path.exists(pad):
-            raise RuntimeError("apparaat niet gevonden: %s" % pad)
+            raise RuntimeError(T("device not found: %s", "apparaat niet gevonden: %s") % pad)
         if is_gekoppeld(pad):
-            raise RuntimeError("%s (of een partitie ervan) is gekoppeld; Ninho weigert een schijf die in gebruik is" % pad)
+            raise RuntimeError(T("%s (or a partition of it) is mounted; Ninho refuses a disk that is in use",
+                                 "%s (of een partitie ervan) is gekoppeld; Ninho weigert een schijf die in gebruik is") % pad)
         self.pad = pad
 
     def partities(self):
         if not self.pad:
-            raise RuntimeError("geen apparaat gekozen")
+            raise RuntimeError(T("no device chosen", "geen apparaat gekozen"))
         with open(self.pad, "rb") as f:
             return parse_gpt(f)
 
@@ -81,7 +95,7 @@ class Blok(Backend):
         for p in self.partities():
             if p.naam == naam:
                 return p
-        raise RuntimeError("partitie %s niet gevonden" % naam)
+        raise RuntimeError(T("partition %s not found", "partitie %s niet gevonden") % naam)
 
     def lees(self, paren):
         with open(self.pad, "rb") as f:
@@ -103,7 +117,7 @@ class Blok(Backend):
             for naam, bron in paren:
                 p = self._zoek(naam)
                 if os.path.getsize(bron) > p.grootte:
-                    raise RuntimeError("%s is groter dan partitie %s" % (bron, naam))
+                    raise RuntimeError(T("%s is larger than partition %s", "%s is groter dan partitie %s") % (bron, naam))
                 f.seek(p.start)
                 with open(bron, "rb") as b:
                     while True:

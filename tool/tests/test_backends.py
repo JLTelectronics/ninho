@@ -7,6 +7,8 @@ import tempfile
 import textwrap
 import unittest
 
+os.environ["NINHO_LANG"] = "nl"
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ninho_tool import backends  # noqa: E402

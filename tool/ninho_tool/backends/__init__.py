@@ -4,6 +4,7 @@ import shutil
 import subprocess
 
 from .. import profiel
+from ..taal import T
 
 
 class Partitie:
@@ -44,7 +45,7 @@ class Backend:
     def schrijf(self, paren):
         for naam, _ in paren:
             if not profiel.mag_schrijven(naam):
-                raise GeweigerdFout("schrijven naar '%s' is niet toegestaan" % naam)
+                raise GeweigerdFout(T("writing to '%s' is not allowed", "schrijven naar '%s' is niet toegestaan") % naam)
         return self._schrijf(paren)
 
     def tijdelijk_opstarten(self, image):

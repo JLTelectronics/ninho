@@ -9,11 +9,11 @@ koppel() {
 }
 
 if ! koppel "$DEV" "$ANDROID_OFF" $D -r; then
-  log "android: GSI koppelen mislukt"
+  log "android: mounting the GSI failed"
   return 1
 fi
 if [ ! -e $D/system/bin/init ]; then
-  log "android: geen /system/bin/init in de GSI; is dit wel een systeemimage?"
+  log "android: no /system/bin/init in the GSI; is this a system image?"
   umount $D 2>/dev/null
   return 1
 fi
@@ -28,9 +28,9 @@ for p in vendor odm vendor_dlkm odm_dlkm system_dlkm; do
   doel=$D/$p
   [ -d "$doel" ] || doel=$D/vendor/$p
   if [ -d "$doel" ] && koppel "$SUPER" "$off" "$doel" -r; then
-    log "android: $p gekoppeld (super$SLOT, offset $off)"
+    log "android: $p mounted (super$SLOT, offset $off)"
   else
-    log "android: $p gevonden maar koppelen mislukt"
+    log "android: $p found but mounting failed"
   fi
 done
 mkdir -p /vendor && mount -o bind $D/vendor /vendor 2>/dev/null
@@ -47,12 +47,12 @@ LD=$(losetup -f)
 if [ -n "$DATA_OFF" ] && losetup -o "$DATA_OFF" "$LD" "$DEV"; then
   magic=$(dd if="$LD" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
   if [ "$magic" != "53ef" ]; then
-    log "android: /data voor het eerst aanmaken"
+    log "android: creating /data for the first time"
     chroot $D /system/bin/mke2fs -t ext4 -b 4096 -L userdata "$LD" $((DATA_LEN / 4096)) 2>/dev/null
   fi
-  mount -t ext4 -o noatime "$LD" $D/data || log "android: /data koppelen mislukt"
+  mount -t ext4 -o noatime "$LD" $D/data || log "android: mounting /data failed"
 fi
-grep -q " $D/data " /proc/mounts || { log "android: /data in RAM (niet blijvend)"; mount -t tmpfs tmpfs $D/data; }
+grep -q " $D/data " /proc/mounts || { log "android: /data in RAM (not persistent)"; mount -t tmpfs tmpfs $D/data; }
 
 mkdir -p $D/sys/fs/selinux
 mount -t selinuxfs selinuxfs $D/sys/fs/selinux 2>/dev/null
@@ -63,16 +63,16 @@ if [ "$(wc -c < $D/sys/fs/selinux/policy 2>/dev/null)" -lt 1000 ] 2>/dev/null; t
 fi
 echo 0 > $D/sys/fs/selinux/enforce 2>/dev/null
 
-log "android: init starten (experimenteel)"
+log "android: starting init (experimental)"
 setsid unshare -p -f --mount-proc=$D/proc chroot $D /system/bin/init second_stage </dev/null >/dev/kmsg 2>&1 &
 APID=$!
 GESTART=$(cut -d. -f1 /proc/uptime)
 while kill -0 $APID 2>/dev/null; do sleep 5; done
 DUUR=$(( $(cut -d. -f1 /proc/uptime) - GESTART ))
 if [ "$DUUR" -lt 60 ]; then
-  log "android: stopte na ${DUUR}s; naar herstelmodus in plaats van een opstartlus"
+  log "android: stopped after ${DUUR}s; recovery mode instead of a boot loop"
   return 1
 fi
-log "android: gestopt na ${DUUR}s, opnieuw opstarten"
+log "android: stopped after ${DUUR}s, rebooting"
 sync
 reboot -f

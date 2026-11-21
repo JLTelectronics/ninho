@@ -8,28 +8,36 @@ import subprocess
 import tarfile
 
 from . import VERSIE, bootimg, cpio, scherm, sparse
+from .taal import T
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 APPARAAT = os.path.join(os.path.dirname(HIER), "apparaat")
 
-LABELS = {"linux": "Linux", "android": "Android (GSI)", "herstel": "Herstel (USB)"}
-START = {"linux": "Linux start...", "android": "Android start...", "herstel": "Herstelmodus"}
+def labels():
+    return {"linux": "Linux", "android": "Android (GSI)", "herstel": T("Recovery (USB)", "Herstel (USB)")}
+
+
+def starttekst(o):
+    return {"linux": T("Starting Linux...", "Linux start..."), "android": T("Starting Android...", "Android start..."),
+            "herstel": T("Recovery mode", "Herstelmodus")}[o]
+
+
 
 
 def controleer_busybox(pad):
     with open(pad, "rb") as f:
         kop = f.read(64)
         if kop[:4] != b"\x7fELF" or kop[4] != 2 or kop[5] != 1:
-            return "geen 64-bit ELF-programma"
+            return T("not a 64-bit ELF program", "geen 64-bit ELF-programma")
         machine = struct.unpack_from("<H", kop, 18)[0]
         if machine != 183:
-            return "niet voor ARM64 (aarch64) gebouwd"
+            return T("not built for ARM64 (aarch64)", "niet voor ARM64 (aarch64) gebouwd")
         phoff, = struct.unpack_from("<Q", kop, 32)
         phentsize, phnum = struct.unpack_from("<HH", kop, 54)
         for i in range(phnum):
             f.seek(phoff + i * phentsize)
             if struct.unpack("<I", f.read(4))[0] == 3:
-                return "niet statisch gelinkt (heeft een dynamische loader nodig)"
+                return T("not statically linked (needs a dynamic loader)", "niet statisch gelinkt (heeft een dynamische loader nodig)")
     return None
 
 
@@ -72,11 +80,11 @@ def _inhoud_grootte(bron):
 
 USB_SHELL = b"""#!/usr/local/ninho/busybox sh
 B=/usr/local/ninho/busybox
-echo "ninho-linux: usb-shell gestart" > /dev/kmsg 2>/dev/null
+echo "ninho-linux: usb shell started" > /dev/kmsg 2>/dev/null
 n=0
 while ! $B ifconfig usb0 >/dev/null 2>&1; do
   n=$((n + 1))
-  [ $n -gt 30 ] && { echo "ninho-linux: geen usb0" > /dev/kmsg 2>/dev/null; exec $B sleep 3600; }
+  [ $n -gt 30 ] && { echo "ninho-linux: no usb0" > /dev/kmsg 2>/dev/null; exec $B sleep 3600; }
   $B sleep 1
 done
 $B ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up
@@ -84,7 +92,7 @@ exec $B telnetd -F -b 10.0.0.1 -l /bin/sh
 """
 
 SYSTEMD_UNIT = b"""[Unit]
-Description=Ninho USB-shell op 10.0.0.1 (alleen via USB)
+Description=Ninho USB shell on 10.0.0.1 (USB only)
 After=local-fs.target
 
 [Service]
@@ -156,8 +164,8 @@ def _met_usb_hulp(bron, doel, busybox):
             uitleg.append("systemd")
     if bron.endswith(".bron.tar"):
         os.remove(bron)
-    return ("USB-shell op 10.0.0.1 toegevoegd (%s)" % ", ".join(uitleg)) if uitleg else \
-        "USB-shell toegevoegd, maar geen busybox-init of systemd gevonden: start hem zelf"
+    return (T("USB shell on 10.0.0.1 added (%s)", "USB-shell op 10.0.0.1 toegevoegd (%s)") % ", ".join(uitleg)) if uitleg else \
+        T("USB shell added, but no busybox init or systemd found: start it yourself", "USB-shell toegevoegd, maar geen busybox-init of systemd gevonden: start hem zelf")
 
 
 def bouw_linux(bron, doel, extra_mb=1024, busybox=None, meldingen=None):
@@ -168,7 +176,7 @@ def bouw_linux(bron, doel, extra_mb=1024, busybox=None, meldingen=None):
         if f.read(2) == b"\x53\xef":
             shutil.copyfile(bron, doel)
             if busybox:
-                meldingen.append("kant-en-klaar ext4-image: geen USB-shell toegevoegd")
+                meldingen.append(T("ready-made ext4 image: no USB shell added", "kant-en-klaar ext4-image: geen USB-shell toegevoegd"))
             return doel
     if busybox:
         tijdelijk = doel + ".rootfs.tar"
@@ -179,7 +187,7 @@ def bouw_linux(bron, doel, extra_mb=1024, busybox=None, meldingen=None):
             os.remove(tijdelijk)
     mke2fs = vind_mke2fs()
     if not mke2fs:
-        raise RuntimeError("mke2fs niet gevonden (brew install e2fsprogs / apt install e2fsprogs)")
+        raise RuntimeError(T("mke2fs not found (brew install e2fsprogs / apt install e2fsprogs)", "mke2fs niet gevonden (brew install e2fsprogs / apt install e2fsprogs)"))
     inhoud = _inhoud_grootte(bron)
     mb = int(inhoud * 1.25 / (1 << 20)) + 256 + int(extra_mb)
     if os.path.exists(doel):
@@ -195,7 +203,7 @@ def bouw_linux(bron, doel, extra_mb=1024, busybox=None, meldingen=None):
     if os.path.isdir(bron):
         r = maak(bron)
         if r.returncode != 0:
-            raise RuntimeError("mke2fs mislukt: " + r.stderr[-400:])
+            raise RuntimeError(T("mke2fs failed: ", "mke2fs mislukt: ") + r.stderr[-400:])
         return doel
     return _linux_via_map(bron, doel, maak, mke2fs, r)
 
@@ -245,7 +253,7 @@ def _linux_via_map(bron, doel, maak, mke2fs, eerdere_fout):
     if not os.path.exists(debugfs):
         debugfs = shutil.which("debugfs")
     if not debugfs:
-        raise RuntimeError("mke2fs kan de tarball niet lezen en debugfs ontbreekt: " +
+        raise RuntimeError(T("mke2fs cannot read the tarball and debugfs is missing: ", "mke2fs kan de tarball niet lezen en debugfs ontbreekt: ") +
                            (eerdere_fout.stderr[-300:] if eerdere_fout else ""))
     script = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -275,7 +283,7 @@ def _linux_via_map(bron, doel, maak, mke2fs, eerdere_fout):
                 script.append("sif %s gid %d" % (q, m.gid))
         r = maak(wortel)
         if r.returncode != 0:
-            raise RuntimeError("mke2fs mislukt: " + r.stderr[-400:])
+            raise RuntimeError(T("mke2fs failed: ", "mke2fs mislukt: ") + r.stderr[-400:])
     if script:
         scr = doel + ".debugfs"
         with open(scr, "w") as f:
@@ -283,7 +291,7 @@ def _linux_via_map(bron, doel, maak, mke2fs, eerdere_fout):
         r = subprocess.run([debugfs, "-w", "-f", scr, doel], capture_output=True, text=True)
         os.remove(scr)
         if r.returncode != 0:
-            raise RuntimeError("debugfs mislukt: " + r.stderr[-400:])
+            raise RuntimeError(T("debugfs failed: ", "debugfs mislukt: ") + r.stderr[-400:])
     return doel
 
 
@@ -295,7 +303,7 @@ def bouw_gsi(bron, doel, voortgang=None):
         f.seek(1024)
         sb = f.read(64)
     if sb[56:58] != b"\x53\xef" and struct.unpack_from("<I", sb, 0)[0] != 0xE0F5E1E2:
-        raise ValueError("dit lijkt geen GSI-systeemimage (geen ext4 of erofs)")
+        raise ValueError(T("this does not look like a GSI system image (no ext4 or erofs)", "dit lijkt geen GSI-systeemimage (geen ext4 of erofs)"))
     if bron != doel:
         shutil.copyfile(bron, doel)
     return doel
@@ -306,16 +314,18 @@ def _schermen(prof, opties):
         return {}, {}
     w, h, fmt = prof.breedte, prof.hoogte, prof.formaat
     beelden, conf = {}, {}
-    labels = [LABELS[o] for o in opties]
+    namen = [labels()[o] for o in opties]
+    voet = T("vol +/- to choose, power to start", "vol +/- kiezen, power starten")
     for i in range(len(opties)):
-        c, vakken = scherm.menu(w, h, labels, i, prof.rond)
+        c, vakken = scherm.menu(w, h, namen, i, prof.rond, voet=voet)
         beelden["menu_%d" % i] = c.naar(fmt)
         if i == 0:
             for n, (y0, y1) in enumerate(vakken):
                 conf["VAK_%d" % n] = "%d %d" % (y0, y1)
     for o in opties:
-        beelden["start_" + o] = scherm.melding(w, h, START[o], "druk een knop voor het menu", prof.rond).naar(fmt)
-    beelden["herstel"] = scherm.melding(w, h, "Herstelmodus", "telnet 10.0.0.1 via USB", prof.rond).naar(fmt)
+        beelden["start_" + o] = scherm.melding(w, h, starttekst(o), T("press a button for the menu",
+                                                                     "druk een knop voor het menu"), prof.rond).naar(fmt)
+    beelden["herstel"] = scherm.melding(w, h, starttekst("herstel"), "telnet 10.0.0.1 via USB", prof.rond).naar(fmt)
     conf.update({"SCHERM_W": w, "SCHERM_H": h, "SCHERM_BPP": 16 if fmt == "rgb565" else 32,
                  "TOUCH_MAX_Y": prof.touch_max_y or h})
     return beelden, conf
@@ -326,10 +336,10 @@ LZ4_FRAME = b"\x04\x22\x4d\x18"
 
 def _lz4_frame(data):
     if not shutil.which("lz4"):
-        raise RuntimeError("deze image is lz4-gecomprimeerd; installeer 'lz4' (brew install lz4 / apt install lz4)")
+        raise RuntimeError(T("this image is lz4-compressed; install 'lz4' (brew install lz4 / apt install lz4)", "deze image is lz4-gecomprimeerd; installeer 'lz4' (brew install lz4 / apt install lz4)"))
     r = subprocess.run(["lz4", "-d", "-c"], input=data, capture_output=True)
     if r.returncode != 0:
-        raise RuntimeError("lz4 uitpakken mislukt")
+        raise RuntimeError(T("lz4 decompression failed", "lz4 uitpakken mislukt"))
     return r.stdout
 
 
@@ -381,7 +391,7 @@ def lees_boot_bron(pad, partitie="boot"):
         except tarfile.TarError:
             pass
     if data is None or not data.startswith(b"ANDROID!"):
-        raise ValueError("geen %s gevonden in %s" % (" of ".join(voorkeur), os.path.basename(pad)))
+        raise ValueError(T("no %s found in %s", "geen %s gevonden in %s") % (T(" or ", " of ").join(voorkeur), os.path.basename(pad)))
     return data
 
 
@@ -401,7 +411,7 @@ def met_avb(nieuw, origineel, totaal):
     _, vbo, vbs = avb_voettekst(origineel)
     vbmeta = origineel[vbo:vbo + vbs]
     if len(nieuw) + vbs + 64 > totaal:
-        raise ValueError("Ninho past niet naast de AVB-gegevens in de partitie (%d > %d bytes)"
+        raise ValueError(T("Ninho does not fit next to the AVB data in the partition (%d > %d bytes)", "Ninho past niet naast de AVB-gegevens in de partitie (%d > %d bytes)")
                          % (len(nieuw) + vbs + 64, totaal))
     voet = origineel[-64:-52] + struct.pack(">QQQ", len(nieuw), len(nieuw), vbs) + origineel[-28:]
     return nieuw + vbmeta + b"\0" * (totaal - len(nieuw) - vbs - 64) + voet
@@ -414,12 +424,12 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
     origineel = lees_boot_bron(bron, prof.ramdisk_partitie or "boot")
     bi = bootimg.BootImage(origineel)
     if not bi.ramdisk_size:
-        raise ValueError("deze boot-image heeft geen ramdisk (kijk of het toestel een init_boot-partitie heeft)")
+        raise ValueError(T("this boot image has no ramdisk (check whether the device has an init_boot partition)", "deze boot-image heeft geen ramdisk (kijk of het toestel een init_boot-partitie heeft)"))
     rd, soort = bootimg.uitpakken(bi.ramdisk)
     entries = cpio.lees(rd)
     namen = {e.naam for e in entries}
     if "init.stock" in namen:
-        raise ValueError("deze boot-image bevat al Ninho; gebruik de originele uit je back-up")
+        raise ValueError(T("this boot image already contains Ninho; use the original from your backup", "deze boot-image bevat al Ninho; gebruik de originele uit je back-up"))
     for e in entries:
         if e.naam == "init":
             e.naam = "init.stock"
@@ -454,7 +464,7 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
         data = met_avb(data, origineel, totaal)
     elif partitie_grootte:
         if len(data) > partitie_grootte:
-            raise ValueError("nieuwe boot-image (%d MB) past niet in de partitie (%d MB)"
+            raise ValueError(T("new boot image (%d MB) does not fit in the partition (%d MB)", "nieuwe boot-image (%d MB) past niet in de partitie (%d MB)")
                              % (len(data) >> 20, partitie_grootte >> 20))
         data += b"\0" * (partitie_grootte - len(data))
     with open(doel, "wb") as f:

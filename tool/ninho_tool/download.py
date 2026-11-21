@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tarfile
 import urllib.request
+from .taal import T
 
 PORTS = "http://ports.ubuntu.com/ubuntu-ports/"
 REEKS = os.environ.get("NINHO_UBUNTU", "resolute")
@@ -45,7 +46,7 @@ def _tar(pad, naam):
         except ImportError:
             pass
         if not shutil.which("zstd"):
-            raise RuntimeError("zstd nodig om dit pakket uit te pakken (brew install zstd / apt install zstd)")
+            raise RuntimeError(T("zstd needed to unpack this package (brew install zstd / apt install zstd)", "zstd nodig om dit pakket uit te pakken (brew install zstd / apt install zstd)"))
         p = subprocess.Popen(["zstd", "-dc", pad], stdout=subprocess.PIPE)
         return tarfile.open(fileobj=p.stdout, mode="r|"), p
     return tarfile.open(pad), None
@@ -55,7 +56,7 @@ def deb_uitpakken(deb, doel, wil):
     """Pakt alleen de bestanden uit data.tar.* waarvan het pad eindigt op een van 'wil'. Geeft {wil: pad}."""
     with open(deb, "rb") as f:
         if f.read(8) != b"!<arch>\n":
-            raise ValueError("geen .deb: " + deb)
+            raise ValueError(T("not a .deb: ", "geen .deb: ") + deb)
         while True:
             kop = f.read(60)
             if len(kop) < 60:
@@ -93,7 +94,7 @@ def alpine(doel_map):
     yaml = haal(ALPINE + "latest-releases.yaml").decode()
     m = re.search(r"flavor: alpine-minirootfs.*?file: (\S+)", yaml, re.S)
     if not m:
-        raise RuntimeError("Alpine-releaselijst niet begrepen")
+        raise RuntimeError(T("Alpine release list not understood", "Alpine-releaselijst niet begrepen"))
     doel = os.path.join(doel_map, m.group(1))
     if not os.path.exists(doel):
         haal(ALPINE + m.group(1), doel)
