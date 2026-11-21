@@ -169,10 +169,106 @@ def bouw_linux(bron, doel, extra_mb=1024, busybox=None, meldingen=None):
     mb = int(inhoud * 1.25 / (1 << 20)) + 256 + int(extra_mb)
     if os.path.exists(doel):
         os.remove(doel)
-    r = subprocess.run([mke2fs, "-q", "-t", "ext4", "-L", "ninho-linux", "-E", "root_owner=0:0",
-                        "-d", bron, doel, "%dM" % mb], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError("mke2fs mislukt (heeft je mke2fs tarball-ondersteuning? versie 1.47+): " + r.stderr[-400:])
+    maak = lambda d: subprocess.run([mke2fs, "-q", "-t", "ext4", "-L", "ninho-linux", "-E", "root_owner=0:0",
+                                     "-d", d, doel, "%dM" % mb], capture_output=True, text=True)
+    if os.path.isdir(bron) or os.environ.get("NINHO_TAR_VIA_MAP"):
+        r = None
+    else:
+        r = maak(bron)
+        if r.returncode == 0:
+            return doel
+    if os.path.isdir(bron):
+        r = maak(bron)
+        if r.returncode != 0:
+            raise RuntimeError("mke2fs mislukt: " + r.stderr[-400:])
+        return doel
+    return _linux_via_map(bron, doel, maak, mke2fs, r)
+
+
+def _binnen(wortel, pad):
+    echt = os.path.realpath(pad)
+    return echt == wortel or echt.startswith(wortel + os.sep)
+
+
+def _pak_uit(t, m, wortel, naam):
+    """Eén tar-lid veilig uitpakken: nooit via een symlink buiten de werkmap; symlinks zelf ongewijzigd."""
+    wortel = os.path.realpath(wortel)
+    pad = os.path.join(wortel, naam)
+    ouder = os.path.dirname(pad)
+    if not _binnen(wortel, ouder):
+        return False
+    os.makedirs(ouder, exist_ok=True)
+    if not _binnen(wortel, ouder):
+        return False
+    if os.path.lexists(pad) and not os.path.isdir(pad):
+        os.remove(pad)
+    if m.isdir():
+        if not os.path.isdir(pad):
+            os.makedirs(pad)
+        os.chmod(pad, 0o755)
+    elif m.issym():
+        os.symlink(m.linkname, pad)
+    elif m.islnk():
+        doel = os.path.join(wortel, m.linkname.lstrip("./"))
+        if not _binnen(wortel, doel) or not os.path.isfile(doel):
+            return False
+        os.link(doel, pad)
+    elif m.isfile():
+        with t.extractfile(m) as bron, open(pad, "wb") as uit:
+            shutil.copyfileobj(bron, uit, 1 << 20)
+        os.chmod(pad, 0o644)
+    else:
+        return False
+    return True
+
+
+def _linux_via_map(bron, doel, maak, mke2fs, eerdere_fout):
+    """Terugval als mke2fs geen tarball kan lezen (bijv. zonder libarchive): uitpakken, mke2fs -d map, en daarna
+    met debugfs de eigenaars, groepen en apparaatnodes uit de tarball zetten (werkt zonder root)."""
+    import tempfile
+    debugfs = os.path.join(os.path.dirname(mke2fs), "debugfs")
+    if not os.path.exists(debugfs):
+        debugfs = shutil.which("debugfs")
+    if not debugfs:
+        raise RuntimeError("mke2fs kan de tarball niet lezen en debugfs ontbreekt: " +
+                           (eerdere_fout.stderr[-300:] if eerdere_fout else ""))
+    script = []
+    with tempfile.TemporaryDirectory() as tmp:
+        wortel = os.path.join(tmp, "root")
+        os.makedirs(wortel)
+        with tarfile.open(bron) as t:
+            for m in t:
+                naam = m.name.lstrip("./")
+                if not naam or ".." in naam.split("/"):
+                    continue
+                pad = "/" + naam
+                q = '"%s"' % pad.replace('"', "")
+                if m.ischr() or m.isblk() or m.isfifo():
+                    soort = "c" if m.ischr() else "b" if m.isblk() else "p"
+                    script.append('cd "%s"' % (os.path.dirname(pad) or "/"))
+                    script.append("mknod %s %s" % (os.path.basename(pad),
+                                                   soort if soort == "p" else "%s %d %d" % (soort, m.devmajor, m.devminor)))
+                    script.append("cd /")
+                    typ = {"c": 0o020000, "b": 0o060000, "p": 0o010000}[soort]
+                    script.append("sif %s mode 0%o" % (q, typ | (m.mode & 0o7777)))
+                else:
+                    if not _pak_uit(t, m, wortel, naam):
+                        continue
+                    if m.isfile() or m.isdir():
+                        script.append("sif %s mode 0%o" % (q, (0o040000 if m.isdir() else 0o100000) | (m.mode & 0o7777)))
+                script.append("sif %s uid %d" % (q, m.uid))
+                script.append("sif %s gid %d" % (q, m.gid))
+        r = maak(wortel)
+        if r.returncode != 0:
+            raise RuntimeError("mke2fs mislukt: " + r.stderr[-400:])
+    if script:
+        scr = doel + ".debugfs"
+        with open(scr, "w") as f:
+            f.write("\n".join(script) + "\n")
+        r = subprocess.run([debugfs, "-w", "-f", scr, doel], capture_output=True, text=True)
+        os.remove(scr)
+        if r.returncode != 0:
+            raise RuntimeError("debugfs mislukt: " + r.stderr[-400:])
     return doel
 
 

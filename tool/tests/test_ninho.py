@@ -377,6 +377,52 @@ class Test(unittest.TestCase):
                 self.assertIn("systemd", meldingen[0])
         self.assertEqual([f for f in os.listdir(self.t) if f.endswith(".rootfs.tar")], [])
 
+    @unittest.skipUnless(bouwen.vind_mke2fs() and shutil.which("debugfs"), "mke2fs/debugfs nodig")
+    def test_linux_terugval_zonder_tar_ondersteuning(self):
+        tpad = self.p("rootfs.tar")
+        with tarfile.open(tpad, "w") as t:
+            for d, uid in (("bin", 0), ("dev", 0), ("home", 0), ("home/gebruiker", 1000)):
+                info = tarfile.TarInfo(d)
+                info.type, info.mode, info.uid, info.gid = tarfile.DIRTYPE, 0o755, uid, uid
+                t.addfile(info)
+            for naam, data, uid, mode in (("bin/su", b"x", 0, 0o4755), ("home/gebruiker/x", b"hoi", 1000, 0o600),
+                                          ("bin/leesbaar", b"r", 0, 0o444)):
+                info = tarfile.TarInfo(naam)
+                info.size, info.uid, info.gid, info.mode = len(data), uid, uid, mode
+                t.addfile(info, io.BytesIO(data))
+            nul = tarfile.TarInfo("dev/null")
+            nul.type, nul.devmajor, nul.devminor, nul.mode = tarfile.CHRTYPE, 1, 3, 0o666
+            t.addfile(nul)
+            ln = tarfile.TarInfo("bin/sh")
+            ln.type, ln.linkname = tarfile.SYMTYPE, "su"
+            t.addfile(ln)
+            absoluut = tarfile.TarInfo("bin/init")
+            absoluut.type, absoluut.linkname = tarfile.SYMTYPE, "/bin/su"
+            t.addfile(absoluut)
+            os.makedirs(self.p("buiten"))
+            boos = tarfile.TarInfo("ontsnap")
+            boos.type, boos.linkname = tarfile.SYMTYPE, self.p("buiten")
+            t.addfile(boos)
+            hack = tarfile.TarInfo("ontsnap/gehackt")
+            hack.size = 4
+            t.addfile(hack, io.BytesIO(b"oeps"))
+        os.environ["NINHO_TAR_VIA_MAP"] = "1"
+        try:
+            img = bouwen.bouw_linux(tpad, self.p("t.ext4"), extra_mb=8)
+        finally:
+            os.environ.pop("NINHO_TAR_VIA_MAP")
+        stat_ = lambda p: subprocess.run(["debugfs", "-R", "stat " + p, img], capture_output=True, text=True).stdout
+        self.assertRegex(stat_("/bin/su"), r"Mode:\s+04755")
+        self.assertRegex(stat_("/bin/su"), r"User:\s+0\s")
+        self.assertRegex(stat_("/bin/leesbaar"), r"Mode:\s+0444")
+        self.assertRegex(stat_("/home/gebruiker/x"), r"User:\s+1000\s")
+        self.assertRegex(stat_("/home/gebruiker/x"), r"Mode:\s+0600")
+        self.assertRegex(stat_("/home/gebruiker"), r"User:\s+1000\s")
+        self.assertIn("character special", stat_("/dev/null").lower())
+        self.assertIn("symlink", stat_("/bin/sh").lower())
+        self.assertIn('Fast link dest: "/bin/su"', stat_("/bin/init"))
+        self.assertFalse(os.path.exists(self.p("buiten/gehackt")), "tarball schreef buiten de werkmap!")
+
     @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
     def test_apparaat_leest_kop(self):
         schijf.bouw(self.p("d"), None, None, {"LINUX_OFF": 1048576, "RARE": "x;rm -rf /"})
