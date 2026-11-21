@@ -542,7 +542,7 @@ def scenario_tool(a, werk, scherm):
     hoofd.WERK = os.path.join(werk, "toolwerk")
     hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
     keuze = str([b.chip for b in backends.alle()].index("fastboot") + 1)
-    invoer = iter([keuze, "BEWAARD", "2", "n", a.busybox, tar, "64", fabriek, "JA"])
+    invoer = iter([keuze, "BEWAARD", "2", "n", a.busybox, "n", tar, "64", fabriek, "JA"])
     orig = builtins.input
     builtins.input = lambda _="": next(invoer)
     try:
@@ -669,7 +669,7 @@ def scenario_tool_mtk(a, werk, scherm):
     os.environ.clear()
     os.environ.update(oud)
     bmap = os.path.join(werk, "mtk-backup")
-    tekst = sessie([keuze, bmap, "n", "2", "n", a.busybox, tar, "64", "JA"],
+    tekst = sessie([keuze, bmap, "n", "2", "n", a.busybox, "n", tar, "64", "JA"],
                    hoofd.verbinden, hoofd.maak_backup, hoofd.installeren)
     regels = ["profiel: " + ("DASH01" if "DASH01" in tekst else "NIET herkend"),
               "back-up: " + ("gecontroleerd" if "back-up gecontroleerd" in tekst else "MISLUKT")]
@@ -759,7 +759,7 @@ def scenario_tool_blok(a, werk, scherm):
     hoofd.WERK = os.path.join(werk, "blokwerk")
     hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
     keuze = str([b.chip for b in backends.alle()].index("blok") + 1)
-    invoer = iter([keuze, disk, os.path.join(werk, "blok-backup"), "n", "2", "n", a.busybox, tar, "64", "JA"])
+    invoer = iter([keuze, disk, os.path.join(werk, "blok-backup"), "n", "2", "n", a.busybox, "n", tar, "64", "JA"])
     orig = builtins.input
     builtins.input = lambda _="": next(invoer)
     try:

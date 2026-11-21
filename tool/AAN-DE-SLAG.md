@@ -9,9 +9,8 @@ brew install e2fsprogs lz4 zstd
 git clone <jouw mtkclient-map> ~/mtkclient        # die je al gebruikt voor DASH-PURE
 cd ~/Documents/GitHub/ninho/tool
 ```
-- **Alpine Linux minirootfs (aarch64)**: download `alpine-minirootfs-*-aarch64.tar.gz` van
-  alpinelinux.org (Downloads → Mini root filesystem → aarch64).
-- **busybox**: de tool biedt aan om de officiële `busybox-static` (arm64) van Ubuntu te downloaden.
+- **busybox** en **Alpine Linux**: de tool biedt aan om beide van de officiële bron te downloaden
+  (busybox-static arm64 van Ubuntu, ~1 MB; Alpine minirootfs aarch64, ~4 MB).
 
 ## 2. Back-up (verplicht)
 ```sh
@@ -23,7 +22,7 @@ cd ~/Documents/GitHub/ninho/tool
 
 ## 3. Installeren: alleen Linux
 3. **Installeren** → `Alleen Linux`.
-4. busybox: `j` (downloaden), daarna het pad naar de Alpine-tarball, extra ruimte bijv. `2048`.
+4. busybox: `j` (downloaden), Alpine: `j` (downloaden), extra ruimte bijv. `2048`.
 5. Lees de **droge proef**: alleen `boot_a`, `userdata` en `para` (eerste 2 KB) worden geschreven.
 6. Typ `JA` en zet de DASH weer in BROM als mtkclient daarom vraagt.
 

@@ -84,6 +84,22 @@ def deb_uitpakken(deb, doel, wil):
     return {}
 
 
+ALPINE = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/"
+
+
+def alpine(doel_map):
+    """Downloadt de nieuwste Alpine Linux minirootfs (aarch64). Geeft (pad, bestandsnaam)."""
+    os.makedirs(doel_map, exist_ok=True)
+    yaml = haal(ALPINE + "latest-releases.yaml").decode()
+    m = re.search(r"flavor: alpine-minirootfs.*?file: (\S+)", yaml, re.S)
+    if not m:
+        raise RuntimeError("Alpine-releaselijst niet begrepen")
+    doel = os.path.join(doel_map, m.group(1))
+    if not os.path.exists(doel):
+        haal(ALPINE + m.group(1), doel)
+    return doel, m.group(1)
+
+
 def busybox(doel_map):
     """Downloadt busybox-static (arm64) van Ubuntu. Geeft het pad naar het programma."""
     os.makedirs(doel_map, exist_ok=True)

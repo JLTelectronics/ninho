@@ -149,7 +149,16 @@ def installeren():
         if not bb:
             return
         if "linux" in opties:
-            bron = ui.vraag_pad("Linux: rootfs-tarball, map of ext4-image (arm64)")
+            bron = None
+            if ui.vraag_ja("Alpine Linux (aarch64, ~4 MB) van alpinelinux.org downloaden als Linux?"):
+                try:
+                    from . import download
+                    bron, naam = download.alpine(WERK)
+                    ui.ok("opgehaald: " + naam)
+                except Exception as e:
+                    ui.fout("downloaden mislukt: %s" % e)
+            if not bron:
+                bron = ui.vraag_pad("Linux: rootfs-tarball, map of ext4-image (arm64)")
             if not bron:
                 return
             extra_mb = int(ui.vraag("Extra vrije ruimte voor Linux in MB", "2048"))
