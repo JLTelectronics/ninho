@@ -352,6 +352,7 @@ B=/system/bin/busybox
 k() { echo "NINHO-TEST: GSI $*" > /dev/kmsg; }
 k "init draait als PID $$ (args: $*)"
 k "vendor: $($B cat /vendor/vendor-test.txt 2>&1)"
+k "vendor_dlkm: $($B cat /vendor_dlkm/dlkm-test.txt 2>&1)"
 if [ -f /data/teller ]; then n=$(( $($B cat /data/teller) + 1 )); else n=1; fi
 echo $n > /data/teller && $B sync && k "data schrijfbaar, opstart nummer $n"
 $B grep -q " /data " /proc/mounts && k "data: $($B grep ' /data ' /proc/mounts)"
@@ -368,7 +369,7 @@ exec /system/bin/busybox mke2fs -b 4096 -L userdata "$v2" "$v1"
 def nep_gsi(a, werk):
     import tempfile
     d = tempfile.mkdtemp(dir=werk)
-    for sub_ in ("system/bin", "dev", "proc", "sys", "data", "vendor", "odm", "apex", "linkerconfig",
+    for sub_ in ("system/bin", "dev", "proc", "sys", "data", "vendor", "vendor_dlkm", "odm", "apex", "linkerconfig",
                  "metadata", "mnt", "tmp"):
         os.makedirs(os.path.join(d, sub_), exist_ok=True)
     shutil.copy(a.busybox, os.path.join(d, "system/bin/busybox"))
@@ -385,32 +386,37 @@ def nep_gsi(a, werk):
 def nep_super(werk):
     import tempfile
     from ninho_tool import lpmeta
-    d = tempfile.mkdtemp(dir=werk)
-    with open(os.path.join(d, "vendor-test.txt"), "w") as f:
-        f.write("vendor uit super gevonden via liblp\n")
-    vendor = os.path.join(werk, "vendor.img")
-    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-d", d, vendor, "4M"], check=True)
-    shutil.rmtree(d)
-    sector = 8192
+    images = []
+    for naam, bestand, tekst in (("vendor_a", "vendor-test.txt", "vendor uit super gevonden op het toestel"),
+                                 ("vendor_dlkm_a", "dlkm-test.txt", "vendor_dlkm ook gevonden")):
+        d = tempfile.mkdtemp(dir=werk)
+        with open(os.path.join(d, bestand), "w") as f:
+            f.write(tekst + "\n")
+        img = os.path.join(werk, naam + ".img")
+        subprocess.run(["mke2fs", "-q", "-t", "ext4", "-d", d, img, "4M"], check=True)
+        shutil.rmtree(d)
+        images.append((naam, img))
+    sectoren = [8192, 8192 + 2 * 8192]
     buf = bytearray(64 * 1024)
     struct.pack_into("<II", buf, 4096, lpmeta.GEOMETRY_MAGIC, 52)
     struct.pack_into("<III", buf, 4096 + 40, 32768, 2, 4096)
     h = 4096 * 3
+    n = len(images)
     struct.pack_into("<IHHI", buf, h, lpmeta.HEADER_MAGIC, 10, 2, 128)
-    struct.pack_into("<6I", buf, h + 80, 0, 1, 52, 52, 1, 24)
+    struct.pack_into("<6I", buf, h + 80, 0, n, 52, 52 * n, n, 24)
     t = h + 128
-    buf[t:t + 8] = b"vendor_a"
-    struct.pack_into("<IIII", buf, t + 36, 0, 0, 1, 0)
-    struct.pack_into("<QIQI", buf, t + 52, os.path.getsize(vendor) // 512, 0, sector, 0)
+    for i, ((naam, img), sector) in enumerate(zip(images, sectoren)):
+        buf[t + i * 52:t + i * 52 + len(naam)] = naam.encode()
+        struct.pack_into("<IIII", buf, t + i * 52 + 36, 0, i, 1, 0)
+        struct.pack_into("<QIQI", buf, t + 52 * n + i * 24, os.path.getsize(img) // 512, 0, sector, 0)
     sup = os.path.join(werk, "super-test.img")
     with open(sup, "wb") as f:
         f.write(buf)
-        f.seek(sector * 512)
-        with open(vendor, "rb") as v:
-            f.write(v.read())
-    with open(sup, "rb") as f:
-        _, (off, _) = lpmeta.vind(lpmeta.lees(f), "vendor")
-    return sup, off
+        for (naam, img), sector in zip(images, sectoren):
+            f.seek(sector * 512)
+            with open(img, "rb") as v:
+                f.write(v.read())
+    return sup
 
 
 def scenario_android_container(a, werk, scherm):
@@ -424,11 +430,10 @@ def scenario_android_container(a, werk, scherm):
         open(initrd, "wb").write(bootimg.BootImage(f.read()).ramdisk)
     disk = os.path.join(werk, "android-schijf.img")
     offs = gpt_schijf(disk, [("boot_a", 16), ("super", 16), ("userdata", 1400)])
-    sup, voff = nep_super(werk)
+    sup = nep_super(werk)
     schrijf_op(disk, offs["super"], sup)
     nd = os.path.join(werk, "android-ninho.img")
-    schijf.bouw(nd, nep_gsi(a, werk), None, {"VENDOR_PARTITIE": "super", "VENDOR_OFF": voff},
-                userdata_grootte=1400 * MB)
+    schijf.bouw(nd, nep_gsi(a, werk), None, {}, userdata_grootte=1400 * MB)
     schrijf_op(disk, offs["userdata"], nd)
     uit, ok = [], True
     for ronde in (1, 2):

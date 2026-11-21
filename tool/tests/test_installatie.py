@@ -146,7 +146,7 @@ class Installatie(unittest.TestCase):
         self.assertTrue({"init", "init.stock", "ninho/busybox", "ninho/ninho.conf"} <= namen)
         with open(os.path.join(self.dev, "userdata"), "rb") as f:
             kop = schijf.lees_kop(f.read(4096))
-        self.assertEqual(kop["VENDOR_OFF"], str(4096 * 512))
+        self.assertNotIn("VENDOR_OFF", kop, "vendor zoekt het toestel zelf op in super")
         self.assertIn("ANDROID_OFF", kop)
         self.assertIn("LINUX_OFF", kop)
         self.assertGreaterEqual(int(kop["DATA_LEN"]), 1 << 30)

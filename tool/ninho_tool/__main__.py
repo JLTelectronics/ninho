@@ -2,7 +2,7 @@ import os
 import re
 import sys
 
-from . import VERSIE, backup, bouwen, lpmeta, profiel, schijf, ui
+from . import VERSIE, backup, bouwen, profiel, schijf, ui
 from . import backends as B
 
 WERK = os.path.expanduser(os.environ.get("NINHO_WERK", "~/ninho-werk"))
@@ -109,24 +109,6 @@ def vraag_busybox():
         ui.fout("deze busybox is niet bruikbaar: " + f)
 
 
-def vendor_kop():
-    pad = os.path.join(S.backupmap or "", "super.img")
-    if not os.path.isfile(pad):
-        raise lpmeta.Fout("super.img niet in de back-up")
-    with open(pad, "rb") as f:
-        delen = lpmeta.lees(f)
-    kop = {"VENDOR_PARTITIE": "super"}
-    naam, (off, lengte) = lpmeta.vind(delen, "vendor")
-    kop["VENDOR_OFF"] = off
-    ui.ok("vendor gevonden in super: %s (%s)" % (naam, ui.mb(lengte)))
-    try:
-        _, (o2, _) = lpmeta.vind(delen, "odm")
-        kop["ODM_OFF"] = o2
-    except lpmeta.Fout:
-        pass
-    return kop
-
-
 def installeren():
     if not vereist_toestel():
         return
@@ -151,7 +133,6 @@ def installeren():
     gsi = linux = None
     try:
         if "android" in opties:
-            extra.update(vendor_kop() if S.backend.kan_lezen else {})
             bron = ui.vraag_pad("Pad naar de GSI (.img, ook sparse)")
             if not bron:
                 return

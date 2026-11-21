@@ -60,6 +60,41 @@ zoek_userdata() {
   return 1
 }
 
+u32() { dd if="$1" bs=1 skip="$2" count=4 2>/dev/null | od -An -tu4 | tr -d ' \n'; }
+
+actieve_slot() {
+  s=$(sed -n 's/.*androidboot.slot_suffix=\(_[ab]\).*/\1/p' /proc/cmdline 2>/dev/null)
+  [ -z "$s" ] && s=$(sed -n 's/^androidboot.slot_suffix *= *"\(_[ab]\)".*/\1/p' /proc/bootconfig 2>/dev/null)
+  echo "${s:-_a}"
+}
+
+lp_vind() {
+  sup=$1; naam=$2
+  [ "$(u32 "$sup" 4096)" = 1634485351 ] || return 1
+  h=12288
+  [ "$(u32 "$sup" $h)" = 1095520304 ] || return 1
+  hs=$(u32 "$sup" $((h + 8)))
+  p_off=$(u32 "$sup" $((h + 80))); p_n=$(u32 "$sup" $((h + 84))); p_sz=$(u32 "$sup" $((h + 88)))
+  e_off=$(u32 "$sup" $((h + 92))); e_sz=$(u32 "$sup" $((h + 100)))
+  t=$((h + hs))
+  i=0
+  while [ $i -lt "$p_n" ]; do
+    b=$((t + p_off + i * p_sz))
+    n=$(dd if="$sup" bs=1 skip=$b count=36 2>/dev/null | tr -d '\000')
+    if [ "$n" = "$naam" ]; then
+      eerste=$(u32 "$sup" $((b + 40))); aantal=$(u32 "$sup" $((b + 44)))
+      [ "$aantal" = 1 ] || return 1
+      e=$((t + e_off + eerste * e_sz))
+      [ "$(u32 "$sup" $((e + 8)))" = 0 ] && [ "$(u32 "$sup" $((e + 20)))" = 0 ] || return 1
+      lo=$(u32 "$sup" $((e + 12))); hi=$(u32 "$sup" $((e + 16)))
+      echo $(( (hi * 4294967296 + lo) * 512 ))
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
+
 lees_kop() {
   dd if="$1" bs=4096 count=1 2>/dev/null | tr -d '\000' > $T/kop
   [ "$(head -n 1 $T/kop)" = "NINHO1" ] || return 1

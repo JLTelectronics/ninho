@@ -18,13 +18,21 @@ if [ ! -e $D/system/bin/init ]; then
   return 1
 fi
 
-if [ -n "$VENDOR_OFF" ]; then
-  VDEV=$(vind_partitie "${VENDOR_PARTITIE:-super}")
-  koppel "$VDEV" "$VENDOR_OFF" $D/vendor -r || log "android: vendor koppelen mislukt"
-  if [ -n "$ODM_OFF" ]; then
-    koppel "$VDEV" "$ODM_OFF" $D/odm -r 2>/dev/null || log "android: odm koppelen mislukt"
+SUPER=$(vind_partitie "${VENDOR_PARTITIE:-super}")
+SLOT=$(actieve_slot)
+for p in vendor odm vendor_dlkm odm_dlkm system_dlkm; do
+  off=""
+  [ "$p" = vendor ] && off=$VENDOR_OFF
+  [ -z "$off" ] && [ -n "$SUPER" ] && { off=$(lp_vind "$SUPER" "$p$SLOT") || off=$(lp_vind "$SUPER" "$p"); }
+  [ -n "$off" ] || continue
+  doel=$D/$p
+  [ -d "$doel" ] || doel=$D/vendor/$p
+  if [ -d "$doel" ] && koppel "$SUPER" "$off" "$doel" -r; then
+    log "android: $p gekoppeld (super$SLOT, offset $off)"
+  else
+    log "android: $p gevonden maar koppelen mislukt"
   fi
-fi
+done
 mkdir -p /vendor && mount -o bind $D/vendor /vendor 2>/dev/null
 echo -n /vendor/firmware > /sys/module/firmware_class/parameters/path 2>/dev/null
 

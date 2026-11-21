@@ -298,6 +298,35 @@ class Test(unittest.TestCase):
         self.assertEqual(uit.strip(), "L=1048576 R=")
 
     @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
+    def test_apparaat_leest_super_zelf(self):
+        delen = [("system_a", 1000, 2048), ("vendor_a", 500, 9000), ("vendor_dlkm_a", 64, (1 << 32) + 16),
+                 ("odm_b", 32, 777)]
+        buf = bytearray(4096 * 3 + 65536)
+        struct.pack_into("<II", buf, 4096, lpmeta.GEOMETRY_MAGIC, 52)
+        struct.pack_into("<III", buf, 4096 + 40, 65536, 2, 4096)
+        h = 4096 * 3
+        struct.pack_into("<IHHI", buf, h, lpmeta.HEADER_MAGIC, 10, 2, 128)
+        struct.pack_into("<6I", buf, h + 80, 0, len(delen), 52, 52 * len(delen), len(delen), 24)
+        t = h + 128
+        for i, (naam, n_sec, sector) in enumerate(delen):
+            buf[t + i * 52:t + i * 52 + len(naam)] = naam.encode()
+            struct.pack_into("<IIII", buf, t + i * 52 + 36, 0, i, 1, 0)
+            struct.pack_into("<QIQI", buf, t + 52 * len(delen) + i * 24, n_sec, 0, sector, 0)
+        with open(self.p("super.img"), "wb") as f:
+            f.write(buf)
+        py = lpmeta.lees(io.BytesIO(bytes(buf)))
+        for naam, _, sector in delen:
+            uit = subprocess.run(["busybox", "sh", "-c", '. "%s/lib.sh"; lp_vind "%s" %s' %
+                                  (APPARAAT, self.p("super.img"), naam)],
+                                 capture_output=True, text=True, env={"NINHO_TMP": self.t, "PATH": os.environ["PATH"]})
+            self.assertEqual(uit.stdout.strip(), str(sector * 512), naam)
+            self.assertEqual(py[naam][0][0], sector * 512)
+        r = subprocess.run(["busybox", "sh", "-c", '. "%s/lib.sh"; lp_vind "%s" bestaatniet' %
+                            (APPARAAT, self.p("super.img"))], capture_output=True, text=True,
+                           env={"NINHO_TMP": self.t, "PATH": os.environ["PATH"]})
+        self.assertNotEqual(r.returncode, 0)
+
+    @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
     def test_apparaat_scripts_syntax(self):
         for f in ("init", "lib.sh", "linux.sh", "android.sh"):
             r = subprocess.run(["busybox", "sh", "-n", os.path.join(APPARAAT, f)], capture_output=True, text=True)
