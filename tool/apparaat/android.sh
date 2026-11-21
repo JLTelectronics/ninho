@@ -12,6 +12,11 @@ if ! koppel "$DEV" "$ANDROID_OFF" $D -r; then
   log "android: GSI koppelen mislukt"
   return 1
 fi
+if [ ! -e $D/system/bin/init ]; then
+  log "android: geen /system/bin/init in de GSI; is dit wel een systeemimage?"
+  umount $D 2>/dev/null
+  return 1
+fi
 
 if [ -n "$VENDOR_OFF" ]; then
   VDEV=$(vind_partitie "${VENDOR_PARTITIE:-super}")
@@ -53,8 +58,13 @@ echo 0 > $D/sys/fs/selinux/enforce 2>/dev/null
 log "android: init starten (experimenteel)"
 setsid unshare -p -f --mount-proc=$D/proc chroot $D /system/bin/init second_stage </dev/null >/dev/kmsg 2>&1 &
 APID=$!
-sleep 5
+GESTART=$(cut -d. -f1 /proc/uptime)
 while kill -0 $APID 2>/dev/null; do sleep 5; done
-log "android: gestopt, opnieuw opstarten"
+DUUR=$(( $(cut -d. -f1 /proc/uptime) - GESTART ))
+if [ "$DUUR" -lt 60 ]; then
+  log "android: stopte na ${DUUR}s; naar herstelmodus in plaats van een opstartlus"
+  return 1
+fi
+log "android: gestopt na ${DUUR}s, opnieuw opstarten"
 sync
 reboot -f

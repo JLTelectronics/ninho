@@ -17,6 +17,8 @@ scherm_aan() {
     echo "${m:-255}" > "$b" 2>/dev/null
   done
   echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
+  g=/sys/class/graphics/fb0
+  [ -e $g ] && log "scherm: $(cat $g/virtual_size 2>/dev/null) $(cat $g/bits_per_pixel 2>/dev/null)bpp stride=$(cat $g/stride 2>/dev/null) naam=$(cat $g/name 2>/dev/null)"
 }
 
 vind_partitie() {
@@ -29,6 +31,31 @@ vind_partitie() {
     fi
     echo "/dev/$d"
     return 0
+  done
+  return 1
+}
+
+laad_modules() {
+  [ -f /lib/modules/modules.load ] || return 0
+  [ -f $T/modules-geladen ] && return 0
+  touch $T/modules-geladen
+  while read -r m; do
+    [ -n "$m" ] || continue
+    k=/lib/modules/$m
+    [ -f "$k" ] || k=/lib/modules/${m##*/}
+    insmod "$k" 2>/dev/null
+  done < /lib/modules/modules.load
+  mdev -s 2>/dev/null
+}
+
+zoek_userdata() {
+  n=0
+  while [ $n -lt ${OPSLAG_WACHT:-10} ]; do
+    d=$(vind_partitie userdata) && { echo "$d"; return 0; }
+    [ $n = 1 ] && laad_modules
+    mdev -s 2>/dev/null
+    sleep 1
+    n=$((n + 1))
   done
   return 1
 }
@@ -60,6 +87,8 @@ fb_klaar() {
   [ -e $FB ] || return 1
   bpp=$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)
   [ -z "$bpp" ] || [ "$bpp" = "$SCHERM_BPP" ] || { log "fb heeft ${bpp}bpp, verwacht $SCHERM_BPP"; return 1; }
+  vs=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)
+  [ -z "$vs" ] || [ "${vs%%,*}" = "$SCHERM_W" ] || { log "fb is ${vs%%,*} breed, profiel zegt $SCHERM_W: geen beeld"; return 1; }
   return 0
 }
 
@@ -145,8 +174,8 @@ menu_kiezen() {
     if read -t 1 -u 3 typ code waarde; then
       aan=0
       case "$typ:$code:$waarde" in
-        1:114:1|1:114:2) i=$(( (i + 1) % N )); toon "menu_$i" ;;
-        1:115:1|1:115:2) i=$(( (i + N - 1) % N )); toon "menu_$i" ;;
+        1:114:1|1:114:2|1:108:1|1:108:2) i=$(( (i + 1) % N )); toon "menu_$i" ;;
+        1:115:1|1:115:2|1:103:1|1:103:2) i=$(( (i + N - 1) % N )); toon "menu_$i" ;;
         1:116:1|1:28:1) break ;;
         3:54:*|3:1:*) ty=$waarde ;;
         1:330:0)

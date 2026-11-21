@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Ninho in een ARM64-emulator (QEMU) testen: echte kernel, Ninho-init als PID 1, GPT-schijf, scherm en toetsen.
+
+    python3 qemu_test.py --qemu <qemu-system-aarch64> --bios <QEMU_EFI.fd> --kernel <vmlinuz-arm64>
+                         --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
+                         [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
+
+Scenario's: origineel, linux, menu, herstel, android-kapot, android (standaard: allemaal).
+"""
+import argparse
+import gzip
+import io
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tarfile
+import time
+
+HIER = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(HIER)))
+
+from ninho_tool import bootimg, bouwen, cpio, profiel, schijf  # noqa: E402
+
+MB = 1 << 20
+STOCK_INIT = b"#!/ninho/busybox sh\necho 'NINHO-TEST: STOCK INIT GESTART'\n/ninho/busybox poweroff -f\n"
+ALPINE_INIT = (b"#!/bin/sh\nmount -t proc proc /proc 2>/dev/null\n"
+               b"echo \"NINHO-TEST: ALPINE $(cat /etc/alpine-release) GESTART als PID $$, root: "
+               b"$(grep ' / ' /proc/mounts | head -n 1)\" > /dev/console\npoweroff -f\n")
+
+
+def gpt_schijf(pad, partities):
+    """Maakt een schijfimage met GPT; partities: [(naam, grootte_mb)]. Geeft {naam: byte-offset}."""
+    totaal = 2 + sum(g for _, g in partities)
+    with open(pad, "wb") as f:
+        f.truncate(totaal * MB)
+    script = "label: gpt\n" + "".join("size=%dMiB, name=%s\n" % (g, n) for n, g in partities)
+    subprocess.run(["sfdisk", "-q", pad], input=script, text=True, check=True)
+    uit = subprocess.run(["sfdisk", "-J", pad], capture_output=True, text=True, check=True).stdout
+    import json
+    d = json.loads(uit)["partitiontable"]
+    return {p["name"]: p["start"] * d.get("sectorsize", 512) for p in d["partitions"]}
+
+
+def schrijf_op(pad, offset, bron):
+    with open(bron, "rb") as b, open(pad, "r+b") as d:
+        d.seek(offset)
+        shutil.copyfileobj(b, d, 4 * MB)
+
+
+def stock_boot(pad, module):
+    entries = [cpio.bestand("init", STOCK_INIT), cpio.map_("lib"), cpio.map_("lib/modules")]
+    if module:
+        with open(module, "rb") as f:
+            entries.append(cpio.bestand("lib/modules/" + os.path.basename(module), f.read(), 0o644))
+        entries.append(cpio.bestand("lib/modules/modules.load", os.path.basename(module).encode() + b"\n", 0o644))
+    rd = gzip.compress(cpio.schrijf(entries))
+    page = 4096
+    kop = bytearray(page)
+    kop[:8] = b"ANDROID!"
+    struct.pack_into("<10I", kop, 8, 4, 0x8000, len(rd), 0x1000000, 0, 0, 0x100, page, 0, 0)
+    pad_ = lambda b: b + b"\0" * ((-len(b)) % page)
+    with open(pad, "wb") as f:
+        f.write(bytes(kop) + pad_(b"KERN") + pad_(rd))
+
+
+def alpine_tar(bron, doel):
+    with tarfile.open(bron) as i, tarfile.open(doel, "w") as o:
+        for m in i.getmembers():
+            if m.name.lstrip("./") == "sbin/init":
+                continue
+            o.addfile(m, i.extractfile(m) if m.isfile() else None)
+        t = tarfile.TarInfo("sbin/init")
+        t.size, t.mode = len(ALPINE_INIT), 0o755
+        o.addfile(t, io.BytesIO(ALPINE_INIT))
+
+
+class Monitor:
+    def __init__(self, pad):
+        for _ in range(100):
+            try:
+                self.s = socket.socket(socket.AF_UNIX)
+                self.s.connect(pad)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("QEMU-monitor niet bereikbaar (startte QEMU wel?)")
+        self.s.settimeout(5)
+        self._lees()
+
+    def _lees(self):
+        data = b""
+        try:
+            while not data.endswith(b"(qemu) "):
+                stuk = self.s.recv(4096)
+                if not stuk:
+                    break
+                data += stuk
+        except (socket.timeout, OSError):
+            pass
+        return data
+
+    def cmd(self, c):
+        self.s.sendall(c.encode() + b"\n")
+        return self._lees()
+
+
+def ppm_naar_png(ppm, png):
+    with open(ppm, "rb") as f:
+        data = f.read()
+    delen = data.split(b"\n", 3)
+    w, h = map(int, delen[1].split())
+    pix = delen[3]
+    import zlib
+    rauw = b"".join(b"\0" + pix[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    with open(png, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rauw, 6)) + chunk(b"IEND", b""))
+    return w, h
+
+
+class Emulator:
+    def __init__(self, a, werk, naam):
+        self.a, self.werk, self.naam = a, werk, naam
+        self.log = os.path.join(werk, naam + ".log")
+        self.mon = os.path.join(werk, naam + ".mon")
+
+    def start(self, initrd, schijf_):
+        for p in (self.log, self.mon):
+            if os.path.exists(p):
+                os.remove(p)
+        cmd = [self.a.qemu, "-machine", "virt", "-cpu", "cortex-a57", "-smp", "2", "-m", "1024",
+               "-bios", self.a.bios, "-kernel", self.a.kernel, "-initrd", initrd,
+               "-append", "console=ttyAMA0 loglevel=7 panic=-1",
+               "-drive", "file=%s,if=none,id=d0,format=raw" % schijf_, "-device", "virtio-blk-pci,drive=d0",
+               "-device", "ramfb", "-device", "virtio-keyboard-pci",
+               "-serial", "file:" + self.log, "-monitor", "unix:%s,server,nowait" % self.mon,
+               "-display", "none", "-nic", "none", "-no-reboot"]
+        self.p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            self.m = Monitor(self.mon)
+        except RuntimeError:
+            raise RuntimeError("QEMU startte niet: " + self.p.stderr.read().decode(errors="replace")[:300])
+
+    def tekst(self):
+        try:
+            with open(self.log, errors="replace") as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    def wacht(self, tekst, maximaal=420):
+        eind = time.time() + maximaal
+        while time.time() < eind:
+            if tekst in self.tekst():
+                return True
+            if self.p.poll() is not None:
+                return tekst in self.tekst()
+            time.sleep(1)
+        return False
+
+    def foto(self, naam):
+        ppm = os.path.join(self.werk, naam + ".ppm")
+        try:
+            self.m.cmd("screendump " + ppm)
+        except OSError:
+            return None
+        time.sleep(1)
+        if os.path.exists(ppm):
+            png = os.path.join(self.werk, naam + ".png")
+            ppm_naar_png(ppm, png)
+            os.remove(ppm)
+            return png
+        return None
+
+    def stop(self):
+        if self.p.poll() is None:
+            try:
+                self.m.cmd("quit")
+            except OSError:
+                pass
+            try:
+                self.p.wait(10)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+
+
+def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=None, timeout=8):
+    prof = profiel.automatisch("mediatek", [])
+    if scherm:
+        prof.breedte, prof.hoogte, prof.formaat, prof.rond = scherm[0], scherm[1], "bgra8888", False
+        prof.touch_max_y = scherm[1]
+    stock = os.path.join(werk, "stock-boot.img")
+    stock_boot(stock, a.module)
+    ninho = os.path.join(werk, naam + "-boot.img")
+    bouwen.bouw_boot(stock, ninho, a.busybox, prof, opties, standaard=standaard, timeout=timeout)
+    initrd = os.path.join(werk, naam + ".initrd")
+    with open(ninho, "rb") as f:
+        open(initrd, "wb").write(bootimg.BootImage(f.read()).ramdisk)
+    disk = os.path.join(werk, naam + "-schijf.img")
+    offs = gpt_schijf(disk, [("boot_a", 16), ("para", 1), ("nvdata", 1), ("userdata", 1400)])
+    gsi_img = linux_img = None
+    if gsi:
+        gsi_img = os.path.join(werk, "gsi-nep.img")
+        subprocess.run(["mke2fs", "-q", "-t", "ext4", gsi_img, "8M"], check=True)
+    if linux:
+        tar = os.path.join(werk, "alpine-test.tar")
+        if not os.path.exists(tar):
+            alpine_tar(a.alpine, tar)
+        linux_img = os.path.join(werk, "alpine.ext4")
+        if not os.path.exists(linux_img):
+            bouwen.bouw_linux(tar, linux_img, extra_mb=16)
+    if gsi_img or linux_img:
+        nd = os.path.join(werk, naam + "-ninho.img")
+        schijf.bouw(nd, gsi_img, linux_img, {}, userdata_grootte=1400 * MB if not gsi_img else None)
+        schrijf_op(disk, offs["userdata"], nd)
+    return initrd, disk
+
+
+def scenario_origineel(a, werk):
+    initrd, disk = bouw(a, werk, "origineel", ["linux", "herstel"])
+    e = Emulator(a, werk, "origineel")
+    e.start(initrd, disk)
+    try:
+        ok = e.wacht("NINHO-TEST: STOCK INIT GESTART")
+        return ok, ["geen Ninho-schijf -> origineel systeem gestart" if ok else "origineel systeem startte niet"]
+    finally:
+        e.stop()
+
+
+def scenario_linux(a, werk, scherm):
+    initrd, disk = bouw(a, werk, "linux", ["linux", "herstel"], linux=True, scherm=scherm)
+    e = Emulator(a, werk, "linux")
+    e.start(initrd, disk)
+    try:
+        uit = []
+        if e.wacht("ninho: scherm:", 300):
+            time.sleep(0.7)
+            uit.append("startscherm: %s" % e.foto("linux-startscherm"))
+        ok = e.wacht("NINHO-TEST: ALPINE")
+        regel = [r for r in e.tekst().splitlines() if "NINHO-TEST" in r]
+        uit.append(regel[-1].strip() if regel else "Alpine startte niet")
+        return ok, uit
+    finally:
+        e.stop()
+
+
+def scenario_menu(a, werk, scherm, toetsen, verwacht):
+    naam = "menu-" + "-".join(toetsen) if toetsen else "menu"
+    initrd, disk = bouw(a, werk, naam, ["android", "linux", "herstel"], gsi=True, linux=True, scherm=scherm,
+                        standaard="android", timeout=60)
+    e = Emulator(a, werk, naam)
+    e.start(initrd, disk)
+    try:
+        uit = []
+        if not e.wacht("ninho: scherm:", 300):
+            return False, ["menu verscheen niet"]
+        time.sleep(4)
+        uit.append("menu: %s" % e.foto(naam + "-1"))
+        for i, t in enumerate(toetsen):
+            e.m.cmd("sendkey " + t)
+            time.sleep(3)
+            uit.append("na '%s': %s" % (t, e.foto("%s-%d" % (naam, i + 2))))
+        ok = e.wacht(verwacht, 240)
+        keuze = [r for r in e.tekst().splitlines() if "ninho: keuze" in r or "NINHO-TEST" in r or "herstel" in r]
+        uit += [r.strip()[-110:] for r in keuze[-3:]]
+        return ok, uit
+    finally:
+        e.stop()
+
+
+GSI_INIT = b"""#!/system/bin/busybox sh
+B=/system/bin/busybox
+k() { echo "NINHO-TEST: GSI $*" > /dev/kmsg; }
+k "init draait als PID $$ (args: $*)"
+k "vendor: $($B cat /vendor/vendor-test.txt 2>&1)"
+if [ -f /data/teller ]; then n=$(( $($B cat /data/teller) + 1 )); else n=1; fi
+echo $n > /data/teller && $B sync && k "data schrijfbaar, opstart nummer $n"
+$B grep -q " /data " /proc/mounts && k "data: $($B grep ' /data ' /proc/mounts)"
+$B sleep 65
+k "klaar"
+"""
+
+MKE2FS = b"""#!/system/bin/busybox sh
+for a in "$@"; do v2=$v1; v1=$a; done
+exec /system/bin/busybox mke2fs -b 4096 -L userdata "$v2" "$v1"
+"""
+
+
+def nep_gsi(a, werk):
+    import tempfile
+    d = tempfile.mkdtemp(dir=werk)
+    for sub_ in ("system/bin", "dev", "proc", "sys", "data", "vendor", "odm", "apex", "linkerconfig",
+                 "metadata", "mnt", "tmp"):
+        os.makedirs(os.path.join(d, sub_), exist_ok=True)
+    shutil.copy(a.busybox, os.path.join(d, "system/bin/busybox"))
+    for naam, data in (("init", GSI_INIT), ("mke2fs", MKE2FS)):
+        with open(os.path.join(d, "system/bin", naam), "wb") as f:
+            f.write(data)
+        os.chmod(os.path.join(d, "system/bin", naam), 0o755)
+    img = os.path.join(werk, "gsi-test.img")
+    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-d", d, img, "16M"], check=True)
+    shutil.rmtree(d)
+    return img
+
+
+def nep_super(werk):
+    import tempfile
+    from ninho_tool import lpmeta
+    d = tempfile.mkdtemp(dir=werk)
+    with open(os.path.join(d, "vendor-test.txt"), "w") as f:
+        f.write("vendor uit super gevonden via liblp\n")
+    vendor = os.path.join(werk, "vendor.img")
+    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-d", d, vendor, "4M"], check=True)
+    shutil.rmtree(d)
+    sector = 8192
+    buf = bytearray(64 * 1024)
+    struct.pack_into("<II", buf, 4096, lpmeta.GEOMETRY_MAGIC, 52)
+    struct.pack_into("<III", buf, 4096 + 40, 32768, 2, 4096)
+    h = 4096 * 3
+    struct.pack_into("<IHHI", buf, h, lpmeta.HEADER_MAGIC, 10, 2, 128)
+    struct.pack_into("<6I", buf, h + 80, 0, 1, 52, 52, 1, 24)
+    t = h + 128
+    buf[t:t + 8] = b"vendor_a"
+    struct.pack_into("<IIII", buf, t + 36, 0, 0, 1, 0)
+    struct.pack_into("<QIQI", buf, t + 52, os.path.getsize(vendor) // 512, 0, sector, 0)
+    sup = os.path.join(werk, "super-test.img")
+    with open(sup, "wb") as f:
+        f.write(buf)
+        f.seek(sector * 512)
+        with open(vendor, "rb") as v:
+            f.write(v.read())
+    with open(sup, "rb") as f:
+        _, (off, _) = lpmeta.vind(lpmeta.lees(f), "vendor")
+    return sup, off
+
+
+def scenario_android_container(a, werk, scherm):
+    prof = profiel.automatisch("mediatek", [])
+    stock = os.path.join(werk, "stock-boot.img")
+    stock_boot(stock, a.module)
+    ninho = os.path.join(werk, "android-boot.img")
+    bouwen.bouw_boot(stock, ninho, a.busybox, prof, ["android", "herstel"])
+    initrd = os.path.join(werk, "android.initrd")
+    with open(ninho, "rb") as f:
+        open(initrd, "wb").write(bootimg.BootImage(f.read()).ramdisk)
+    disk = os.path.join(werk, "android-schijf.img")
+    offs = gpt_schijf(disk, [("boot_a", 16), ("super", 16), ("userdata", 1400)])
+    sup, voff = nep_super(werk)
+    schrijf_op(disk, offs["super"], sup)
+    nd = os.path.join(werk, "android-ninho.img")
+    schijf.bouw(nd, nep_gsi(a, werk), None, {"VENDOR_PARTITIE": "super", "VENDOR_OFF": voff},
+                userdata_grootte=1400 * MB)
+    schrijf_op(disk, offs["userdata"], nd)
+    uit, ok = [], True
+    for ronde in (1, 2):
+        e = Emulator(a, werk, "android-%d" % ronde)
+        e.start(initrd, disk)
+        try:
+            gelukt = e.wacht("opstart nummer %d" % ronde, 400) and e.wacht("opnieuw opstarten", 200)
+            ok = ok and gelukt
+            uit += ["ronde %d: %s" % (ronde, r.split("NINHO-TEST: ")[-1].split("ninho: ")[-1].strip()[:110])
+                    for r in e.tekst().splitlines() if "NINHO-TEST: GSI" in r or "ninho: android" in r]
+        finally:
+            e.stop()
+    return ok, uit
+
+
+def scenario_android_kapot(a, werk, scherm):
+    initrd, disk = bouw(a, werk, "android-kapot", ["android", "herstel"], gsi=True, scherm=scherm)
+    e = Emulator(a, werk, "android-kapot")
+    e.start(initrd, disk)
+    try:
+        ok = e.wacht("herstelmodus", 300) and "geen /system/bin/init" in e.tekst()
+        regels = [r.strip()[-100:] for r in e.tekst().splitlines() if "ninho: android" in r or "herstelmodus" in r]
+        if ok:
+            time.sleep(2)
+            regels.append("scherm: %s" % e.foto("android-kapot"))
+        return ok, regels or ["geen uitvoer"]
+    finally:
+        e.stop()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    for k in ("qemu", "bios", "kernel", "busybox", "alpine"):
+        p.add_argument("--" + k, required=True)
+    p.add_argument("--module")
+    p.add_argument("--werk", default="/tmp/ninho-qemu")
+    p.add_argument("--scherm", default="1280x800")
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "menu", "herstel", "android-kapot", "android"])
+    a = p.parse_args()
+    os.makedirs(a.werk, exist_ok=True)
+    scherm = tuple(int(x) for x in a.scherm.split("x"))
+    uitslag = []
+    for s in a.scenarios:
+        t0 = time.time()
+        if s == "origineel":
+            ok, info = scenario_origineel(a, a.werk)
+        elif s == "linux":
+            ok, info = scenario_linux(a, a.werk, scherm)
+        elif s == "menu":
+            ok, info = scenario_menu(a, a.werk, scherm, ["down", "ret"], "NINHO-TEST: ALPINE")
+        elif s == "android":
+            ok, info = scenario_android_container(a, a.werk, scherm)
+        elif s == "android-kapot":
+            ok, info = scenario_android_kapot(a, a.werk, scherm)
+        elif s == "herstel":
+            ok, info = scenario_menu(a, a.werk, scherm, ["up", "ret"], "herstelmodus")
+        else:
+            print("onbekend scenario: " + s)
+            continue
+        uitslag.append(ok)
+        print("%s %-10s (%3ds)" % ("GESLAAGD" if ok else "MISLUKT ", s, time.time() - t0))
+        for r in info:
+            print("           " + str(r))
+        sys.stdout.flush()
+    return 0 if uitslag and all(uitslag) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
