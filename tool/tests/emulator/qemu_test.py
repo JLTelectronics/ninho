@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, menu, herstel, touch, android-kapot, android (standaard: allemaal).
+Scenario's: origineel, linux, emmc, menu, herstel, touch, android-kapot, android (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -57,12 +57,14 @@ def schrijf_op(pad, offset, bron):
                 d.write(stuk)
 
 
-def stock_boot(pad, module):
+def stock_boot(pad, modules):
     entries = [cpio.bestand("init", STOCK_INIT), cpio.map_("lib"), cpio.map_("lib/modules")]
-    if module:
-        with open(module, "rb") as f:
-            entries.append(cpio.bestand("lib/modules/" + os.path.basename(module), f.read(), 0o644))
-        entries.append(cpio.bestand("lib/modules/modules.load", os.path.basename(module).encode() + b"\n", 0o644))
+    for m in modules or []:
+        with open(m, "rb") as f:
+            entries.append(cpio.bestand("lib/modules/" + os.path.basename(m), f.read(), 0o644))
+    if modules:
+        lijst = "".join(os.path.basename(m) + "\n" for m in modules).encode()
+        entries.append(cpio.bestand("lib/modules/modules.load", lijst, 0o644))
     rd = gzip.compress(cpio.schrijf(entries))
     page = 4096
     kop = bytearray(page)
@@ -187,14 +189,16 @@ class Emulator:
         self.mon = os.path.join(werk, naam + ".mon")
         self.qmp_pad = os.path.join(werk, naam + ".qmp")
 
-    def start(self, initrd, schijf_):
+    def start(self, initrd, schijf_, opslag="virtio"):
         for p in (self.log, self.mon, self.qmp_pad):
             if os.path.exists(p):
                 os.remove(p)
         cmd = [self.a.qemu, "-machine", "virt", "-cpu", "cortex-a57", "-smp", "2", "-m", "1024",
                "-bios", self.a.bios, "-kernel", self.a.kernel, "-initrd", initrd,
                "-append", "console=ttyAMA0 loglevel=7 panic=-1",
-               "-drive", "file=%s,if=none,id=d0,format=raw" % schijf_, "-device", "virtio-blk-pci,drive=d0",
+               "-drive", "file=%s,if=none,id=d0,format=raw" % schijf_] + (
+                   ["-device", "virtio-blk-pci,drive=d0"] if opslag == "virtio" else
+                   ["-device", "sdhci-pci", "-device", "sd-card,drive=d0"]) + [
                "-device", "ramfb", "-device", "virtio-keyboard-pci", "-device", "virtio-multitouch-pci",
                "-qmp", "unix:%s,server,nowait" % self.qmp_pad,
                "-serial", "file:" + self.log, "-monitor", "unix:%s,server,nowait" % self.mon,
@@ -250,7 +254,8 @@ class Emulator:
                 self.p.kill()
 
 
-def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=None, timeout=8, touch_max=None):
+def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=None, timeout=8, touch_max=None,
+         userdata_mb=1400):
     prof = profiel.automatisch("mediatek", [])
     if scherm:
         prof.breedte, prof.hoogte, prof.formaat, prof.rond = scherm[0], scherm[1], "bgra8888", False
@@ -263,7 +268,7 @@ def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=N
     with open(ninho, "rb") as f:
         open(initrd, "wb").write(bootimg.BootImage(f.read()).ramdisk)
     disk = os.path.join(werk, naam + "-schijf.img")
-    offs = gpt_schijf(disk, [("boot_a", 16), ("para", 1), ("nvdata", 1), ("userdata", 1400)])
+    offs = gpt_schijf(disk, [("boot_a", 16), ("para", 1), ("nvdata", 1), ("userdata", userdata_mb)])
     gsi_img = linux_img = None
     if gsi:
         gsi_img = os.path.join(werk, "gsi-nep.img")
@@ -277,7 +282,7 @@ def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=N
             bouwen.bouw_linux(tar, linux_img, extra_mb=16)
     if gsi_img or linux_img:
         nd = os.path.join(werk, naam + "-ninho.img")
-        schijf.bouw(nd, gsi_img, linux_img, {}, userdata_grootte=1400 * MB if not gsi_img else None)
+        schijf.bouw(nd, gsi_img, linux_img, {}, userdata_grootte=userdata_mb * MB if not gsi_img else None)
         schrijf_op(disk, offs["userdata"], nd)
     return initrd, disk
 
@@ -439,6 +444,21 @@ def scenario_android_container(a, werk, scherm):
     return ok, uit
 
 
+def scenario_emmc(a, werk, scherm):
+    initrd, disk = bouw(a, werk, "emmc", ["linux", "herstel"], linux=True, scherm=scherm, userdata_mb=2028)
+    e = Emulator(a, werk, "emmc")
+    e.start(initrd, disk, opslag="emmc")
+    try:
+        ok = e.wacht("NINHO-TEST: ALPINE", 400)
+        t = e.tekst()
+        regels = [r.strip()[-100:] for r in t.splitlines()
+                  if "ninho: userdata" in r or "mmcblk0: mmc" in r or "NINHO-TEST" in r or "sdhci-pci" in r][:6]
+        ok = ok and "/dev/mmcblk" in t
+        return ok, regels
+    finally:
+        e.stop()
+
+
 def scenario_touch(a, werk, scherm):
     from ninho_tool import scherm as sch
     opties = ["android", "linux", "herstel"]
@@ -482,10 +502,10 @@ def main():
     p = argparse.ArgumentParser()
     for k in ("qemu", "bios", "kernel", "busybox", "alpine"):
         p.add_argument("--" + k, required=True)
-    p.add_argument("--module")
+    p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "menu", "herstel", "touch", "android-kapot", "android"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "emmc", "menu", "herstel", "touch", "android-kapot", "android"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -500,6 +520,8 @@ def main():
             ok, info = scenario_menu(a, a.werk, scherm, ["down", "ret"], "NINHO-TEST: ALPINE")
         elif s == "android":
             ok, info = scenario_android_container(a, a.werk, scherm)
+        elif s == "emmc":
+            ok, info = scenario_emmc(a, a.werk, scherm)
         elif s == "touch":
             ok, info = scenario_touch(a, a.werk, scherm)
         elif s == "android-kapot":

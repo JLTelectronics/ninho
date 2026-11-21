@@ -66,7 +66,8 @@ byte-for-byte unchanged.
 
 ### Emulator tests (ARM64, QEMU)
 `tests/emulator/` boots the real Ninho boot image in QEMU: a real arm64 kernel, Ninho's `init` as PID 1, a GPT disk
-with `userdata`, a framebuffer, and a virtual keyboard and touchscreen (loaded as kernel modules, like on GKI devices).
+with `userdata` (virtio or SD/eMMC), a framebuffer, and a virtual keyboard and touchscreen — drivers loaded as kernel
+modules from the ramdisk, like on GKI devices.
 
 ```sh
 brew install qemu zstd e2fsprogs              # macOS (Linux: apt install qemu-system-arm qemu-efi-aarch64 zstd)
@@ -77,6 +78,7 @@ python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, b
 |---|---|
 | `origineel` | Without a Ninho disk the original system starts. |
 | `linux` | Alpine Linux starts as PID 1 from the ext4 image on the Ninho disk (`switch_root`). |
+| `emmc` | Like a GKI phone: the storage driver (SD/eMMC) is a module in the ramdisk; Ninho loads it, finds `userdata` on `mmcblk0` and starts Linux. |
 | `menu` | The menu appears on screen; arrow/volume keys move, Enter/power selects. |
 | `herstel` | Choosing recovery shows the recovery screen and starts the USB shell. |
 | `touch` | Tapping a menu item selects it. |

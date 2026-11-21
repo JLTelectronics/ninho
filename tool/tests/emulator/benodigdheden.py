@@ -18,6 +18,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from ninho_tool.download import deb_uitpakken, haal, pakketten, veld, PORTS  # noqa: E402
 
+MODULES = ["rpmb-core", "mmc_block", "sdhci", "cqhci", "sdhci-uhs2", "sdhci-pci", "virtio_input"]
 ALPINE = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/aarch64/"
 
 
@@ -34,7 +35,7 @@ def main():
     versie = kern[len("linux-image-"):]
     lijst = [("busybox-static", ["/bin/busybox"]), (kern, ["vmlinuz-" + versie])]
     if "--zonder-toetsen" not in sys.argv:
-        lijst.append(("linux-modules-" + versie, ["/virtio_input.ko.zst"]))
+        lijst.append(("linux-modules-" + versie, ["/%s.ko.zst" % m for m in MODULES]))
     bestanden = {}
     for naam, wil in lijst:
         blok = pk[naam]
@@ -43,10 +44,12 @@ def main():
         haal(PORTS + veld(blok, "Filename"), deb)
         bestanden.update(deb_uitpakken(deb, doel, wil))
         os.remove(deb)
-    if "/virtio_input.ko.zst" in bestanden:
-        zst = bestanden.pop("/virtio_input.ko.zst")
-        subprocess.run(["zstd", "-qdf", "--rm", zst], check=True)
-        bestanden["module"] = zst[:-4]
+    modules = []
+    for m in MODULES:
+        zst = bestanden.pop("/%s.ko.zst" % m, None)
+        if zst:
+            subprocess.run(["zstd", "-qdf", "--rm", zst], check=True)
+            modules.append(zst[:-4])
     yaml = haal(ALPINE + "latest-releases.yaml").decode()
     m = re.search(r"flavor: alpine-minirootfs.*?file: (\S+)", yaml, re.S)
     print("downloaden: " + m.group(1))
@@ -61,7 +64,7 @@ def main():
     print("\nKlaar. Start de test met:\n")
     print("  python3 %s --qemu %s --bios %s --kernel %s --busybox %s --alpine %s%s --werk %s --scherm 800x600"
           % (os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu_test.py"), qemu, bios, kernel, busybox,
-             alpine, (" --module " + bestanden["module"]) if "module" in bestanden else "", os.path.join(doel, "run")))
+             alpine, "".join(" --module " + m for m in modules), os.path.join(doel, "run")))
 
 
 if __name__ == "__main__":

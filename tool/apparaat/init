@@ -16,6 +16,7 @@ mdev -s 2>/dev/null
 
 log "Ninho $NINHO_VERSIE start"
 DEV=$(zoek_userdata)
+[ -n "$DEV" ] && log "userdata: $DEV"
 if [ -z "$DEV" ] || ! lees_kop "$DEV"; then
   log "geen Ninho-schijf op userdata: origineel systeem starten"
   origineel "$@"
