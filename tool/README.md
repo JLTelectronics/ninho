@@ -3,7 +3,7 @@
 A terminal tool that puts a small open boot system on a device you own. At start-up it offers a menu:
 **Android (GSI)**, **Linux** or a **recovery shell** — or only one of them. It never bypasses a lock:
 it only uses open service modes (MediaTek BROM, Rockchip MaskROM) or a bootloader that the owner has
-unlocked officially (fastboot).
+unlocked officially (fastboot, Samsung download mode).
 
 > **Status: experimental.** Everything that can be tested without hardware is tested (see `tests/`).
 > On real devices only the DASH01 boot route has been proven so far (via DASH-PURE). Always keep the backup.
@@ -29,8 +29,7 @@ The interface is in Dutch for now.
 | MediaTek | MediaTek (BROM) | [mtkclient](https://github.com/bkerler/mtkclient) (`MTKCLIENT=<dir>` or the `mtk` command) |
 | Rockchip | Rockchip (MaskROM/Loader) | [rkdeveloptool](https://github.com/rockchip-linux/rkdeveloptool); in MaskROM also `NINHO_RK_LOADER=<loader.bin>` |
 | Fastboot | any device with an officially unlocked bootloader | Android platform-tools; no backup possible, keep the factory images |
-
-Samsung (Heimdall) is planned.
+| Samsung | Samsung Galaxy (download mode) | [Heimdall](https://github.com/Benjamin-Dobell/Heimdall); only after official OEM unlocking ("OEM LOCK: OFF"). This trips the Knox fuse for good. No backup possible: keep the original firmware. |
 
 ## What gets written
 Only `boot`/`init_boot` (the boot system, original kernel kept), `userdata` (the Ninho disk) and, on profiles
@@ -90,4 +89,5 @@ Screenshots of every step are saved as PNG in the work folder.
 ## Not tested yet (needs real hardware)
 - Real device framebuffers, buttons and touchscreens (the menu logs every input event, which helps to make a profile).
 - Booting a real GSI: that needs the device's own kernel and vendor drivers.
-- The MediaTek, Rockchip and fastboot backends against real devices.
+- The MediaTek, Rockchip, fastboot and Samsung backends against real devices (they are tested against simulated
+  versions of mtkclient, rkdeveloptool, fastboot and Heimdall).

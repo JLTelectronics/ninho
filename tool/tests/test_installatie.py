@@ -178,5 +178,75 @@ class Installatie(unittest.TestCase):
             self.assertEqual(f.read(16), b"OUD-ANDROID-DATA")
 
 
+class SamsungInstallatie(unittest.TestCase):
+    """Installatie zonder back-up-mogelijkheid (Heimdall), met de echte Samsung-backend."""
+
+    def setUp(self):
+        from test_backends import NEP_HEIMDALL, schrijf_script
+        self.t = tempfile.mkdtemp(prefix="ninho-sam-")
+        self.schijf = os.path.join(self.t, "schijf.img")
+        self.layout = [("boot", MB, 8 * MB), ("nvdata", 9 * MB, MB), ("userdata", 10 * MB, 600 * MB)]
+        with open(self.schijf, "wb") as f:
+            f.truncate(700 * MB)
+            f.seek(MB)
+            f.write(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300))
+            f.seek(9 * MB)
+            f.write(os.urandom(MB))
+        self.stock = os.path.join(self.t, "boot-origineel.img")
+        with open(self.stock, "wb") as f:
+            f.write(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300))
+        bindir = os.path.join(self.t, "bin")
+        os.makedirs(bindir)
+        schrijf_script(os.path.join(bindir, "heimdall"), NEP_HEIMDALL)
+        self.oud = dict(os.environ)
+        os.environ["PATH"] = bindir + os.pathsep + "/usr/sbin:/sbin:/usr/bin:/bin"
+        os.environ["NEP_SCHIJF"] = self.schijf
+        os.environ["NEP_LAYOUT"] = ";".join("%s,%d,%d" % p for p in self.layout)
+        os.environ.pop("MTKCLIENT", None)
+        nep_busybox(os.path.join(self.t, "bb"))
+        tpad = os.path.join(self.t, "rootfs.tar")
+        with tarfile.open(tpad, "w") as tar:
+            d = tarfile.TarInfo("sbin")
+            d.type, d.mode = tarfile.DIRTYPE, 0o755
+            tar.addfile(d)
+            i = tarfile.TarInfo("sbin/init")
+            i.size, i.mode = 10, 0o755
+            tar.addfile(i, io.BytesIO(b"#!/bin/sh\n"))
+        self.tar = tpad
+        hoofd.WERK = os.path.join(self.t, "werk")
+        hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.oud)
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def sessie(self, invoer, functie):
+        return Installatie.sessie(self, invoer, functie)
+
+    def stuk(self, start, lengte):
+        with open(self.schijf, "rb") as f:
+            f.seek(start)
+            return f.read(lengte)
+
+    def test_installatie_via_heimdall(self):
+        keuze = str([b.chip for b in backends.alle()].index("samsung") + 1)
+        uit = self.sessie([keuze, "nee"], hoofd.verbinden)
+        self.assertIsNone(hoofd.S.backend, "zonder bevestiging geen verbinding")
+        uit = self.sessie([keuze, "ONTGRENDELD"], hoofd.verbinden)
+        self.assertIn("ramdisk in: BOOT", uit)
+        nv = self.stuk(9 * MB, MB)
+        uit = self.sessie(["BEWAARD", "2", self.tar, "64", "n", os.path.join(self.t, "bb"), self.stock, "JA"],
+                          hoofd.installeren)
+        self.assertIn("Ninho geïnstalleerd", uit, uit)
+        self.assertEqual(self.stuk(9 * MB, MB), nv, "NVDATA is aangeraakt!")
+        bi = bootimg.BootImage(self.stuk(MB, 8 * MB))
+        namen = {e.naam for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        self.assertIn("init.stock", namen)
+        kop = schijf.lees_kop(self.stuk(10 * MB, 4096))
+        self.assertIn("LINUX_OFF", kop)
+        self.assertNotIn("ANDROID_OFF", kop)
+
+
 if __name__ == "__main__":
     unittest.main()

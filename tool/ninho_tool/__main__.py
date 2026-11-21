@@ -19,7 +19,7 @@ S = Staat()
 
 def grootte(naam):
     for p in S.partities:
-        if p.naam == naam:
+        if p.naam.lower() == naam.lower():
             return p.grootte
     return None
 
@@ -39,6 +39,9 @@ def verbinden():
     ui.kop("Verbinden: " + b.naam)
     for i, r in enumerate(b.uitleg_verbinden, 1):
         ui.info("%d. %s" % (i, r))
+    if b.vraag_ontgrendeld and not ui.bevestig_typen(b.vraag_ontgrendeld, "ONTGRENDELD"):
+        ui.info("Ninho werkt alleen met een officieel ontgrendelde bootloader.")
+        return
     try:
         S.partities = b.partities()
     except Exception as e:
@@ -129,8 +132,8 @@ def installeren():
         if not S.backupmap or not backup.controleer(S.backupmap):
             ui.fout("eerst een gecontroleerde back-up maken (menu 2) of kiezen (menu 3)")
             return
-    elif not ui.bevestig_typen("Via fastboot kan Ninho geen back-up maken. Heb je de fabrieksimages van "
-                               "je toestel bewaard?", "BEWAARD"):
+    elif not ui.bevestig_typen("Via %s kan Ninho geen back-up maken. Heb je de originele firmware van "
+                               "je toestel bewaard?" % S.backend.naam.split(" (")[0], "BEWAARD"):
         return
     modus = ui.menu("Wat wil je installeren?", [
         ("beide", "Opstartmenu: Android (GSI) + Linux", "kies bij het opstarten"),
@@ -179,8 +182,9 @@ def installeren():
     except Exception as e:
         ui.fout(str(e))
         return
+    ud = next((p.naam for p in S.partities if p.naam.lower() == "userdata"), "userdata")
     plan = [(rdp, os.path.join(WERK, "ninho-boot.img"), "Ninho-opstartsysteem (originele kernel)"),
-            ("userdata", os.path.join(WERK, "ninho-schijf.img"), "Ninho-schijf: " + ", ".join(
+            (ud, os.path.join(WERK, "ninho-schijf.img"), "Ninho-schijf: " + ", ".join(
                 o for o in opties if o != "herstel"))]
     if S.prof.para_bcb and S.backupmap and os.path.isfile(os.path.join(S.backupmap, "para.img")):
         plan.append(("para", bouwen.bouw_para(os.path.join(S.backupmap, "para.img"), os.path.join(WERK, "para.img")),
@@ -247,7 +251,7 @@ def terugzetten():
     if not vereist_toestel():
         return
     if not S.backend.kan_lezen:
-        ui.info("Via fastboot: flash de originele images van de fabrikant (fastboot flash <partitie> <image>).")
+        ui.info("Zet de originele firmware van de fabrikant terug (fastboot flash, of voor Samsung: Heimdall/Odin).")
         return
     map_ = ui.vraag_pad("Map van de back-up", S.backupmap or os.path.join(WERK, "backup"))
     if not map_:

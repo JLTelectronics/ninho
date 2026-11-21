@@ -23,6 +23,7 @@ class Backend:
     chip = "?"
     kan_lezen = True
     kan_tijdelijk = False
+    vraag_ontgrendeld = None
     uitleg_verbinden = []
 
     def beschikbaar(self):
@@ -73,7 +74,8 @@ def alle():
     from .mediatek import MediaTek
     from .rockchip import Rockchip
     from .fastboot import Fastboot
-    return [MediaTek(), Rockchip(), Fastboot()]
+    from .samsung import Samsung
+    return [MediaTek(), Rockchip(), Fastboot(), Samsung()]
 
 
 def omgeving_pad(var, *kandidaten):

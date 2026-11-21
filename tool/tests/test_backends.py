@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ninho_tool import backends  # noqa: E402
-from ninho_tool.backends import fastboot, mediatek, rockchip  # noqa: E402
+from ninho_tool.backends import fastboot, mediatek, rockchip, samsung  # noqa: E402
 
 MB = 1 << 20
 PARTITIES = [("boot_a", 2), ("nvdata", 1), ("userdata", 4)]
@@ -210,6 +210,55 @@ class TestFastboot(Basis):
         with self.assertRaises(RuntimeError) as c:
             fastboot.Fastboot().partities()
         self.assertIn("omzeilt geen vergrendeling", str(c.exception))
+
+
+NEP_HEIMDALL = r'''
+import os, sys
+layout = [(n, int(s), int(g)) for n, s, g in (x.split(",") for x in os.environ["NEP_LAYOUT"].split(";"))]
+schijf = os.environ["NEP_SCHIJF"]
+cmd = sys.argv[1]
+if cmd == "print-pit":
+    print("Heimdall v2.0.2\n\nEntry Count: %d" % len(layout))
+    for i, (n, s, g) in enumerate(layout):
+        print("\n--- Entry #%d ---\nBinary Type: 0 (AP)\nDevice Type: 2 (MMC)\nIdentifier: %d\n"
+              "Partition Block Size/Offset: %d\nPartition Block Count: %d\nPartition Name: %s\n"
+              "Flash Filename: %s.img\nFOTA Filename: " % (i, i, s // 512, g // 512, n.upper(), n))
+elif cmd == "flash":
+    args = sys.argv[2:]
+    for i in range(0, len(args) - 1, 2):
+        if not args[i].startswith("--") or args[i] == "--no-reboot":
+            continue
+        naam, pad = args[i][2:].lower(), args[i + 1]
+        n, s, g = next(x for x in layout if x[0] == naam)
+        with open(schijf, "r+b") as d:
+            d.seek(s)
+            d.write(open(pad, "rb").read())
+'''
+
+
+class TestSamsung(Basis):
+    def setUp(self):
+        super().setUp()
+        schrijf_script(os.path.join(self.bin, "heimdall"), NEP_HEIMDALL)
+
+    def test_alles(self):
+        b = samsung.Samsung()
+        lijst = b.partities()
+        self.assertEqual([(p.naam, p.start, p.grootte) for p in lijst],
+                         [(n.upper(), s, g) for n, s, g in self.layout])
+        nieuw = self.leeg_bestand("boot.img", b"SAM" * 100)
+        self.assertTrue(b.schrijf([("BOOT_A", nieuw)]))
+        self.assertTrue(self.stuk("boot_a").startswith(b"SAM" * 100))
+        with self.assertRaises(backends.GeweigerdFout):
+            b.schrijf([("NVDATA", nieuw)])
+        with self.assertRaises(RuntimeError):
+            b.lees([("BOOT_A", "x")])
+
+    def test_pit_ufs_blokken(self):
+        tekst = ("--- Entry #0 ---\nDevice Type: 8 (UFS)\nPartition Block Size/Offset: 6\n"
+                 "Partition Block Count: 16384\nPartition Name: BOOT\n")
+        p = samsung.parse_pit(tekst)[0]
+        self.assertEqual((p.naam, p.start, p.grootte), ("BOOT", 6 * 4096, 16384 * 4096))
 
 
 if __name__ == "__main__":

@@ -38,8 +38,8 @@ A Ninho device promises its owner:
 ## Tool
 [`tool/`](tool) contains the **Ninho tool** (v0.1, experimental): a terminal app that backs up a device and
 installs a small open boot system with a menu for Android (GSI), Linux or a recovery shell. It supports
-MediaTek (BROM), Rockchip (MaskROM) and devices with an officially unlocked bootloader (fastboot), and never
-bypasses a lock. See [tool/README.md](tool/README.md).
+MediaTek (BROM), Rockchip (MaskROM), Samsung (Heimdall) and devices with an officially unlocked bootloader
+(fastboot), and never bypasses a lock. See [tool/README.md](tool/README.md).
 
 ## Licence
 The documents in this repository are licensed under [CC BY-SA 4.0](LICENSE). The code in [`tool/`](tool) is

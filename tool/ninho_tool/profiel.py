@@ -64,16 +64,16 @@ def herken(chip, partitienamen):
 
 
 def automatisch(chip, partitienamen):
-    namen = set(partitienamen)
-    ramdisk = next((n for n in ("init_boot_a", "init_boot", "boot_a", "boot") if n in namen), None)
+    namen = {n.lower(): n for n in partitienamen}
+    ramdisk = next((namen[n] for n in ("init_boot_a", "init_boot", "boot_a", "boot") if n in namen), None)
     return Profiel({"naam": "onbekend %s-toestel" % chip, "id": "auto", "chip": chip,
                     "ramdisk_partitie": ramdisk, "para_bcb": False,
                     "notities": ["Automatisch profiel: niet getest op dit toestel."]})
 
 
 def is_uniek(naam):
-    return bool(UNIEK.match(naam))
+    return bool(UNIEK.match(naam.lower()))
 
 
 def mag_schrijven(naam):
-    return bool(MAG_SCHRIJVEN.match(naam)) and not is_uniek(naam)
+    return bool(MAG_SCHRIJVEN.match(naam.lower())) and not is_uniek(naam)
