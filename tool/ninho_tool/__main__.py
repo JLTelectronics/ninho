@@ -161,7 +161,18 @@ def installeren():
                 bron = ui.vraag_pad("Linux: rootfs-tarball, map of ext4-image (arm64)")
             if not bron:
                 return
-            extra_mb = int(ui.vraag("Extra vrije ruimte voor Linux in MB", "2048"))
+            standaard_extra = 2048
+            ud = grootte("userdata")
+            if ud:
+                gebruikt = ((os.path.getsize(gsi) if gsi else 0) + (schijf.MIN_DATA if gsi else 0)
+                            + bouwen.linux_ruimte(bron) + (16 << 20))
+                ruimte = (ud - gebruikt) >> 20
+                if ruimte < 64:
+                    ui.fout("te weinig ruimte op userdata (%s) voor deze keuze" % ui.mb(ud))
+                    return
+                standaard_extra = min(2048, ruimte)
+                ui.info("Ruimte op userdata: %s; maximaal ~%d MB extra voor Linux." % (ui.mb(ud), ruimte))
+            extra_mb = int(ui.vraag("Extra vrije ruimte voor Linux in MB", str(standaard_extra)))
             ui.bezig("Linux-image bouwen")
             meldingen = []
             linux = bouwen.bouw_linux(bron, os.path.join(WERK, "linux.ext4"), extra_mb, bb, meldingen)
@@ -344,9 +355,8 @@ def profiel_maken():
 
 def over():
     ui.kader("Ninho v" + VERSIE, [
-        "Ninho omzeilt nooit een beveiliging: alleen open servicemodi",
-        "(MediaTek-BROM, Rockchip-MaskROM) of een officieel ontgrendelde",
-        "bootloader (fastboot).",
+        "Ninho omzeilt nooit een beveiliging: alleen open servicemodi (MediaTek-BROM, Rockchip-MaskROM), "
+        "opslag die als schijf zichtbaar is, of een officieel ontgrendelde bootloader (fastboot, Samsung).",
         "",
         "Ninho schrijft alleen naar: boot/init_boot, userdata en para.",
         "Modem, IMEI, kalibratie en beveiliging blijven onaangeroerd.",

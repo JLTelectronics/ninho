@@ -1,0 +1,62 @@
+{
+  "gemaakt": "2026-11-22 00:24",
+  "chip": "mediatek",
+  "profiel": {
+    "naam": "DASH01 (MT6771, rond 480x480)",
+    "id": "dash01",
+    "chip": "mediatek",
+    "ramdisk_partitie": "boot_a",
+    "para_bcb": true,
+    "usb_vasthouden": false,
+    "scherm": {
+      "breedte": 480,
+      "hoogte": 480,
+      "formaat": "bgra8888",
+      "rond": true,
+      "touch_max_y": 480
+    },
+    "notities": [
+      "Linux: werkt met de originele boot_a als basis.",
+      "Android (GSI): gebruik de DASH-PURE-boot-image als basis (eigen kernel met SMI-fix); met de originele kernel kan de container vastlopen.",
+      "para: alleen de eerste 2 KB (bootloader-opdracht) worden gewist, zodat de modem normaal laadt."
+    ]
+  },
+  "partities": [
+    {
+      "naam": "boot_a",
+      "start": 1048576,
+      "grootte": 16777216
+    },
+    {
+      "naam": "para",
+      "start": 17825792,
+      "grootte": 1048576
+    },
+    {
+      "naam": "nvdata",
+      "start": 18874368,
+      "grootte": 1048576
+    },
+    {
+      "naam": "md1img_a",
+      "start": 19922944,
+      "grootte": 1048576
+    },
+    {
+      "naam": "logo",
+      "start": 20971520,
+      "grootte": 1048576
+    },
+    {
+      "naam": "super",
+      "start": 22020096,
+      "grootte": 4194304
+    },
+    {
+      "naam": "userdata",
+      "start": 26214400,
+      "grootte": 1468006400
+    }
+  ],
+  "met_userdata": false
+}

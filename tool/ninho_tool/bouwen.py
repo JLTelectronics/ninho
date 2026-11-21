@@ -41,6 +41,21 @@ def vind_mke2fs():
     return None
 
 
+def is_ext4(pad):
+    if not os.path.isfile(pad):
+        return False
+    with open(pad, "rb") as f:
+        f.seek(1080)
+        return f.read(2) == b"\x53\xef"
+
+
+def linux_ruimte(bron, extra_mb=0):
+    """Geschatte grootte van het Linux-image in bytes."""
+    if is_ext4(bron):
+        return os.path.getsize(bron)
+    return int(_inhoud_grootte(bron) * 1.25) + ((256 + int(extra_mb)) << 20)
+
+
 def _inhoud_grootte(bron):
     if os.path.isdir(bron):
         n = 0

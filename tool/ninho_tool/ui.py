@@ -60,8 +60,13 @@ def balk(pct, msg, breed=40):
     print("   %s⟦%s%s%s⟧%s %3d%%  %s" % (B, O + "█" * vol, DIM + "░" * (breed - vol), X + B, X, pct, msg))
 
 
-def kader(titel, regels, kleur=None):
+def kader(titel, regels, kleur=None, breed=72):
+    import textwrap
     kleur = kleur or GR
+    gebroken = []
+    for r in regels:
+        gebroken += textwrap.wrap(r, breed, subsequent_indent="  ") or [""]
+    regels = gebroken
     w = max([len(titel) + 6] + [len(r) + 6 for r in regels] + [40])
     print("\n   " + O + "╭" + "─" * w + "╮" + X)
     print("   " + O + "│" + X + "  " + kleur + B + titel + X + " " * (w - len(titel) - 2) + O + "│" + X)

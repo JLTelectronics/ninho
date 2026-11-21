@@ -71,7 +71,7 @@ class Canvas:
 
 def _maat(w, h, rond):
     vak = int(min(w, h) * (0.70 if rond else 0.86))
-    schaal = max(1, vak // 180)
+    schaal = max(1, vak // 150)
     return vak, schaal
 
 

@@ -25,6 +25,15 @@ device from the command line):
 ./ninho profiel-uit-log --log dmesg.txt --naam "mijn tablet" --uit mijn-tablet.json
 ```
 
+## What it looks like
+On the device (drawn on the computer for the device's screen; here the round DASH01):
+
+| Menu | Starting | Recovery |
+|---|---|---|
+| ![menu](../docs/media/menu-dash01.png) | ![start](../docs/media/start-dash01.png) | ![herstel](../docs/media/herstel-dash01.png) |
+
+The same menu on a real (emulated) framebuffer, after pressing "down": ![emulator](../docs/media/menu-emulator.png)
+
 ## What it does
 | Menu | |
 |---|---|
