@@ -260,6 +260,23 @@ class Test(unittest.TestCase):
         self.assertEqual(entries["init.stock"].data, b"#!stock-lz4")
         self.assertIn("ninho/busybox", entries)
 
+    def test_cli(self):
+        from ninho_tool import cli
+        with open(self.p("boot.img"), "wb") as f:
+            f.write(boot_v2(b"K" * 100, ramdisk(), b""))
+        nep_busybox(self.p("bb"))
+        self.assertEqual(cli.main(["bouw-boot", "--bron", self.p("boot.img"), "--busybox", self.p("bb"),
+                                   "--uit", self.p("n.img"), "--profiel", "pixel-tensor", "--modus", "linux"]), 0)
+        entries = {e.naam for e in cpio.lees(bootimg.uitpakken(bootimg.BootImage(
+            open(self.p("n.img"), "rb").read()).ramdisk)[0])}
+        self.assertIn("ninho/ninho.conf", entries)
+        with self.assertRaises(SystemExit):
+            cli.main(["bouw-boot", "--bron", self.p("n.img"), "--busybox", self.p("bb"), "--uit", self.p("x.img")])
+        with open(self.p("g"), "wb") as f:
+            f.write(b"G" * 1000)
+        self.assertEqual(cli.main(["schijf", "--uit", self.p("d.img"), "--linux", self.p("g")]), 0)
+        self.assertIn("LINUX_OFF", schijf.lees_kop(open(self.p("d.img"), "rb").read(4096)))
+
     def test_profiel_uit_log(self):
         from ninho_tool import profielhulp
         log = ("[2.5] ninho: scherm: 480,1440 32bpp stride=1920 modus=U:480x480p-60 naam=mtkfb\n"

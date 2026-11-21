@@ -14,6 +14,17 @@ unlocked officially (fastboot, Samsung download mode).
 
 The interface is in Dutch for now.
 
+## Command line
+Without arguments `./ninho` starts the menu. With arguments it builds files for scripts (it never writes to a
+device from the command line):
+```sh
+./ninho profielen
+./ninho bouw-boot --bron init_boot.img --busybox busybox-aarch64 --profiel pixel-tensor --modus linux --uit ninho-boot.img
+./ninho bouw-linux --bron alpine-minirootfs.tar.gz --uit linux.ext4
+./ninho schijf --linux linux.ext4 --userdata-mb 50000 --uit ninho-schijf.img
+./ninho profiel-uit-log --log dmesg.txt --naam "mijn tablet" --uit mijn-tablet.json
+```
+
 ## What it does
 | Menu | |
 |---|---|

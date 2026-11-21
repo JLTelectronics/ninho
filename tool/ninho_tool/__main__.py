@@ -153,6 +153,11 @@ def installeren():
         rdp = S.prof.ramdisk_partitie
         if S.backend.kan_lezen:
             boot_bron = os.path.join(S.backupmap, rdp + ".img")
+            if "android" in opties:
+                ui.info("Voor Android kan een andere basis nodig zijn (zie de profielnotities), bijv. een eigen kernel.")
+                ander = ui.vraag_pad("Andere basis-boot-image (leeg = de originele uit je back-up)", "")
+                if ander:
+                    boot_bron = ander
         else:
             boot_bron = ui.vraag_pad("Originele %s-image, of het firmwarebestand (fabrieks-zip, Samsung AP .tar.md5)" % rdp)
         ui.bezig("Ninho-boot-image bouwen")
@@ -334,6 +339,9 @@ def over():
 
 
 def main():
+    if len(sys.argv) > 1:
+        from . import cli
+        return cli.main(sys.argv[1:])
     ui.banner(VERSIE)
     acties = [("verbind", "Toestel verbinden en herkennen", verbinden),
               ("backup", "Back-up maken", maak_backup),

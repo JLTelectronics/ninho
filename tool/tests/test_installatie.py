@@ -132,7 +132,7 @@ class Installatie(unittest.TestCase):
         self.assertEqual(hoofd.S.backupmap, bmap)
         self.assertTrue(os.path.isfile(os.path.join(bmap, "uniek", "nvdata.img")))
 
-        uit = self.sessie(["1", os.path.join(self.t, "gsi.img"), self.tar, "64", "n", os.path.join(self.t, "bb"), "JA"],
+        uit = self.sessie(["1", os.path.join(self.t, "gsi.img"), self.tar, "64", "n", os.path.join(self.t, "bb"), "", "JA"],
                           hoofd.installeren)
         self.assertIn("Ninho geïnstalleerd", uit, uit)
 

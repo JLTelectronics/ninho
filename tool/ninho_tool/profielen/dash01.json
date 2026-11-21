@@ -12,10 +12,19 @@
     "touch_max_y": 480
   },
   "herkenning": {
-    "partities": ["boot_a", "para", "nvdata", "md1img_a", "super", "userdata", "logo"]
+    "partities": [
+      "boot_a",
+      "para",
+      "nvdata",
+      "md1img_a",
+      "super",
+      "userdata",
+      "logo"
+    ]
   },
   "notities": [
-    "Bewezen opstartroute: eigen boot_a + container (zie DASH-PURE).",
+    "Linux: werkt met de originele boot_a als basis.",
+    "Android (GSI): gebruik de DASH-PURE-boot-image als basis (eigen kernel met SMI-fix); met de originele kernel kan de container vastlopen.",
     "para: alleen de eerste 2 KB (bootloader-opdracht) worden gewist, zodat de modem normaal laadt."
   ]
 }
