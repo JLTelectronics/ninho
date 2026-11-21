@@ -101,6 +101,7 @@ python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, b
 | `herstel` | Choosing recovery shows the recovery screen and starts the USB shell. |
 | `touch` | Tapping a menu item selects it. |
 | `android-kapot` | A GSI without Android in it ends in recovery, not in a boot loop. |
+| `tool` | End to end: the real tool installs through its menu on a simulated Pixel 7 on slot b (fake fastboot, factory zip), the emulator boots exactly the written bytes into Linux, the tool restores the original from the zip, and the original system boots again. |
 | `android` | The container setup: GSI init as PID 1 in its own namespace, `/vendor` found in `super` through the liblp metadata, `/data` created on first boot and kept on the second. |
 
 Screenshots of every step are saved as PNG in the work folder.

@@ -196,6 +196,38 @@ def installeren():
         ui.fout(str(e))
 
 
+def terugzetten_uit_firmware():
+    rdp = S.prof.ramdisk_partitie
+    bron = ui.vraag_pad("Originele firmware (fabrieks-zip, Samsung AP .tar.md5) of de originele %s-image" % rdp)
+    if not bron:
+        return
+    try:
+        data = bouwen.lees_boot_bron(bron, rdp)
+    except Exception as e:
+        ui.fout(str(e))
+        return
+    os.makedirs(WERK, exist_ok=True)
+    orig = os.path.join(WERK, "origineel-%s.img" % rdp)
+    with open(orig, "wb") as f:
+        f.write(data)
+    ud = next((p.naam for p in S.partities if p.naam.lower() == "userdata"), "userdata")
+    plan = [(rdp, orig), (ud, bouwen.wis_begin(os.path.join(WERK, "wis-userdata.img")))]
+    ui.kader("Terugzetten", ["%s uit de firmware (%s)" % (rdp, ui.mb(len(data))),
+                             "begin van %s gewist" % ud], ui.GL)
+    if not ui.bevestig_typen("Het originele opstartsysteem terugzetten?"):
+        return
+    try:
+        if S.backend.schrijf(plan):
+            regels = ["Start het toestel opnieuw op: het originele systeem start weer."]
+            if S.backend.chip == "fastboot":
+                regels.append("Tip: 'fastboot -w' voor een volledig schone start (wist ook metadata).")
+            ui.kader("Teruggezet", regels)
+        else:
+            ui.fout("terugzetten mislukt")
+    except Exception as e:
+        ui.fout(str(e))
+
+
 def images_bouwen():
     keuze = ui.menu("Images bouwen (zonder toestel)", [
         ("boot", "Ninho-boot-image", "uit een originele boot/init_boot-image"),
@@ -235,8 +267,7 @@ def terugzetten():
     if not vereist_toestel():
         return
     if not S.backend.kan_lezen:
-        ui.info("Zet de originele firmware van de fabrikant terug (fastboot flash, of voor Samsung: Heimdall/Odin).")
-        return
+        return terugzetten_uit_firmware()
     map_ = ui.vraag_pad("Map van de back-up", S.backupmap or os.path.join(WERK, "backup"))
     if not map_:
         return

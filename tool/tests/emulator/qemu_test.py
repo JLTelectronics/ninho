@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, emmc, menu, herstel, touch, android-kapot, android (standaard: allemaal).
+Scenario's: origineel, linux, emmc, menu, herstel, touch, android-kapot, android, tool (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(HIER)))
 from ninho_tool import bootimg, bouwen, cpio, profiel, schijf  # noqa: E402
 
 MB = 1 << 20
-STOCK_INIT = b"#!/ninho/busybox sh\necho 'NINHO-TEST: STOCK INIT GESTART'\n/ninho/busybox poweroff -f\n"
+STOCK_INIT = b"#!/bin/busybox sh\necho 'NINHO-TEST: STOCK INIT GESTART'\n/bin/busybox poweroff -f\n"
 ALPINE_INIT = (b"#!/bin/sh\nmount -t proc proc /proc 2>/dev/null\n"
                b"echo \"NINHO-TEST: ALPINE $(cat /etc/alpine-release) GESTART als PID $$, root: "
                b"$(grep ' / ' /proc/mounts | head -n 1)\" > /dev/console\npoweroff -f\n")
@@ -57,8 +57,11 @@ def schrijf_op(pad, offset, bron):
                 d.write(stuk)
 
 
-def stock_boot(pad, modules):
-    entries = [cpio.bestand("init", STOCK_INIT), cpio.map_("lib"), cpio.map_("lib/modules")]
+def stock_boot(pad, modules, busybox):
+    with open(busybox, "rb") as f:
+        bb = f.read()
+    entries = [cpio.bestand("init", STOCK_INIT), cpio.map_("bin"), cpio.bestand("bin/busybox", bb),
+               cpio.map_("lib"), cpio.map_("lib/modules")]
     for m in modules or []:
         with open(m, "rb") as f:
             entries.append(cpio.bestand("lib/modules/" + os.path.basename(m), f.read(), 0o644))
@@ -261,7 +264,7 @@ def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=N
         prof.breedte, prof.hoogte, prof.formaat, prof.rond = scherm[0], scherm[1], "bgra8888", False
         prof.touch_max_y = touch_max or scherm[1]
     stock = os.path.join(werk, "stock-boot.img")
-    stock_boot(stock, a.module)
+    stock_boot(stock, a.module, a.busybox)
     ninho = os.path.join(werk, naam + "-boot.img")
     bouwen.bouw_boot(stock, ninho, a.busybox, prof, opties, standaard=standaard, timeout=timeout)
     initrd = os.path.join(werk, naam + ".initrd")
@@ -422,7 +425,7 @@ def nep_super(werk):
 def scenario_android_container(a, werk, scherm):
     prof = profiel.automatisch("mediatek", [])
     stock = os.path.join(werk, "stock-boot.img")
-    stock_boot(stock, a.module)
+    stock_boot(stock, a.module, a.busybox)
     ninho = os.path.join(werk, "android-boot.img")
     bouwen.bouw_boot(stock, ninho, a.busybox, prof, ["android", "herstel"])
     initrd = os.path.join(werk, "android.initrd")
@@ -488,6 +491,107 @@ def scenario_touch(a, werk, scherm):
         e.stop()
 
 
+def scenario_tool(a, werk, scherm):
+    """De echte tool installeert via het menu op een 'Pixel 7 op slot b' (nagemaakte fastboot) en de
+    emulator start daarna van precies de bytes die de tool schreef."""
+    import builtins
+    import zipfile
+    from contextlib import redirect_stdout
+    sys.path.insert(0, os.path.dirname(HIER))
+    from test_backends import NEP_FB, schrijf_script
+    import ninho_tool.__main__ as hoofd
+    from ninho_tool import backends
+    disk = os.path.join(werk, "tool-schijf.img")
+    maten = [("init_boot_a", 16), ("init_boot_b", 16), ("userdata", 1400)]
+    offs = gpt_schijf(disk, maten)
+    stock = os.path.join(werk, "stock-boot.img")
+    stock_boot(stock, a.module, a.busybox)
+    for p in ("init_boot_a", "init_boot_b"):
+        schrijf_op(disk, offs[p], stock)
+    binnen = io.BytesIO()
+    with zipfile.ZipFile(binnen, "w") as z:
+        z.write(stock, "init_boot.img")
+    fabriek = os.path.join(werk, "panther-factory.zip")
+    with zipfile.ZipFile(fabriek, "w") as z:
+        z.writestr("panther-1/image-panther-1.zip", binnen.getvalue())
+    tar = os.path.join(werk, "alpine-test.tar")
+    if not os.path.exists(tar):
+        alpine_tar(a.alpine, tar)
+    bindir = os.path.join(werk, "nepbin")
+    os.makedirs(bindir, exist_ok=True)
+    schrijf_script(os.path.join(bindir, "fastboot"), NEP_FB)
+    oud = dict(os.environ)
+    os.environ["PATH"] = bindir + os.pathsep + oud.get("PATH", "")
+    os.environ.update({"NEP_SCHIJF": disk, "NEP_PRODUCT": "panther", "NEP_SLOT": "b",
+                       "NEP_LAYOUT": ";".join("%s,%d,%d" % (n, offs[n], mb * MB) for n, mb in maten)})
+    hoofd.WERK = os.path.join(werk, "toolwerk")
+    hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
+    keuze = str([b.chip for b in backends.alle()].index("fastboot") + 1)
+    invoer = iter([keuze, "BEWAARD", "2", tar, "64", "n", a.busybox, fabriek, "JA"])
+    orig = builtins.input
+    builtins.input = lambda _="": next(invoer)
+    try:
+        with redirect_stdout(io.StringIO()) as uit:
+            hoofd.verbinden()
+            hoofd.installeren()
+    finally:
+        builtins.input = orig
+        os.environ.clear()
+        os.environ.update(oud)
+    tekst = uit.getvalue()
+    if "Ninho geïnstalleerd" not in tekst:
+        return False, ["tool installeerde niet:"] + tekst.strip().splitlines()[-6:]
+    with open(disk, "rb") as f:
+        f.seek(offs["init_boot_b"])
+        bi = bootimg.BootImage(f.read(16 * MB))
+        f.seek(offs["init_boot_a"])
+        slot_a_ongewijzigd = f.read(os.path.getsize(stock)) == open(stock, "rb").read()
+    initrd = os.path.join(werk, "tool.initrd")
+    with open(initrd, "wb") as f:
+        f.write(bi.ramdisk)
+    e = Emulator(a, werk, "tool")
+    e.start(initrd, disk)
+    try:
+        ok = e.wacht("NINHO-TEST: ALPINE", 300) and slot_a_ongewijzigd
+        regels = ["tool: profiel '%s', geschreven naar init_boot_b" % (
+                      next((r.strip(" │") for r in tekst.splitlines() if "Google Pixel" in r), "?").strip()),
+                  "slot a ongewijzigd: %s" % slot_a_ongewijzigd]
+        regels += [r.strip()[-100:] for r in e.tekst().splitlines() if "ninho: userdata" in r or "NINHO-TEST" in r]
+    finally:
+        e.stop()
+    if not ok:
+        return ok, regels
+    os.environ["PATH"] = bindir + os.pathsep + oud.get("PATH", "")
+    os.environ.update({"NEP_SCHIJF": disk, "NEP_PRODUCT": "panther", "NEP_SLOT": "b",
+                       "NEP_LAYOUT": ";".join("%s,%d,%d" % (n, offs[n], mb * MB) for n, mb in maten)})
+    invoer = iter([fabriek, "JA"])
+    builtins.input = lambda _="": next(invoer)
+    try:
+        with redirect_stdout(io.StringIO()) as uit:
+            hoofd.terugzetten()
+    finally:
+        builtins.input = orig
+        os.environ.clear()
+        os.environ.update(oud)
+    if "Teruggezet" not in uit.getvalue():
+        return False, regels + ["terugzetten mislukt:"] + uit.getvalue().strip().splitlines()[-4:]
+    with open(disk, "rb") as f:
+        f.seek(offs["init_boot_b"])
+        bi = bootimg.BootImage(f.read(16 * MB))
+    with open(initrd, "wb") as f:
+        f.write(bi.ramdisk)
+    e = Emulator(a, werk, "tool-terug")
+    e.start(initrd, disk)
+    try:
+        terug = e.wacht("NINHO-TEST: STOCK INIT GESTART", 300)
+        geen_ninho = "ninho:" not in e.tekst()
+        regels.append("na terugzetten: origineel systeem %s, Ninho %s" % (
+            "gestart" if terug else "NIET gestart", "weg" if geen_ninho else "NOG AANWEZIG"))
+        return ok and terug and geen_ninho, regels
+    finally:
+        e.stop()
+
+
 def scenario_android_kapot(a, werk, scherm):
     initrd, disk = bouw(a, werk, "android-kapot", ["android", "herstel"], gsi=True, scherm=scherm)
     e = Emulator(a, werk, "android-kapot")
@@ -510,7 +614,7 @@ def main():
     p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "emmc", "menu", "herstel", "touch", "android-kapot", "android"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -525,6 +629,8 @@ def main():
             ok, info = scenario_menu(a, a.werk, scherm, ["down", "ret"], "NINHO-TEST: ALPINE")
         elif s == "android":
             ok, info = scenario_android_container(a, a.werk, scherm)
+        elif s == "tool":
+            ok, info = scenario_tool(a, a.werk, scherm)
         elif s == "emmc":
             ok, info = scenario_emmc(a, a.werk, scherm)
         elif s == "touch":

@@ -323,6 +323,11 @@ class PixelInstallatie(unittest.TestCase):
         entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
         self.assertEqual(entries["init.stock"].data, b"#!pixel-init")
         self.assertIn("LINUX_OFF", schijf.lees_kop(self.stuk(20 * MB, 4096)))
+        uit = self.sessie([self.zip, "JA"], hoofd.terugzetten)
+        self.assertIn("Teruggezet", uit, uit)
+        self.assertEqual(self.stuk(9 * MB, len(self.stock)), self.stock, "init_boot_b niet teruggezet")
+        self.assertEqual(self.stuk(20 * MB, 16 * MB), b"\0" * (16 * MB), "userdata niet gewist")
+        self.assertEqual(self.stuk(MB, len(self.stock)), self.stock)
 
     def test_qualcomm_pixel(self):
         os.environ.update({"NEP_PRODUCT": "redfin", "NEP_SLOT": "a",
