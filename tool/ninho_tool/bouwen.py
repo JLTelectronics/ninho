@@ -110,12 +110,75 @@ def _schermen(prof, opties):
     return beelden, conf
 
 
+LZ4_FRAME = b"\x04\x22\x4d\x18"
+
+
+def _lz4_frame(data):
+    if not shutil.which("lz4"):
+        raise RuntimeError("deze image is lz4-gecomprimeerd; installeer 'lz4' (brew install lz4 / apt install lz4)")
+    r = subprocess.run(["lz4", "-d", "-c"], input=data, capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError("lz4 uitpakken mislukt")
+    return r.stdout
+
+
+def _uit_archief(namen, lees, voorkeur):
+    for wil in voorkeur:
+        for n in namen:
+            basis = os.path.basename(n)
+            if basis in (wil, wil + ".lz4"):
+                return lees(n), basis
+    return None, None
+
+
+def lees_boot_bron(pad, partitie="boot"):
+    """Originele boot/init_boot-image uit een losse image, .lz4, Samsung-firmware (.tar/.tar.md5) of
+    fabrieks-zip (ook zip-in-zip). Geeft de ruwe image-bytes."""
+    import zipfile
+    import re
+    soort = re.sub(r"_[ab]$", "", partitie.lower())
+    voorkeur = [soort + ".img"] + (["boot.img"] if soort != "boot" else [])
+    with open(pad, "rb") as f:
+        kop = f.read(8)
+    data = None
+    if kop.startswith(b"ANDROID!"):
+        with open(pad, "rb") as f:
+            return f.read()
+    if kop.startswith(LZ4_FRAME):
+        with open(pad, "rb") as f:
+            data = _lz4_frame(f.read())
+    elif zipfile.is_zipfile(pad):
+        with zipfile.ZipFile(pad) as z:
+            data, naam = _uit_archief(z.namelist(), z.read, voorkeur)
+            if data is None:
+                for n in z.namelist():
+                    if n.endswith(".zip"):
+                        import io
+                        with zipfile.ZipFile(io.BytesIO(z.read(n))) as binnen:
+                            data, naam = _uit_archief(binnen.namelist(), binnen.read, voorkeur)
+                        if data is not None:
+                            break
+            if data is not None and naam.endswith(".lz4"):
+                data = _lz4_frame(data)
+    else:
+        try:
+            with tarfile.open(pad) as t:
+                leden = {m.name: m for m in t.getmembers() if m.isfile()}
+                data, naam = _uit_archief(list(leden), lambda n: t.extractfile(leden[n]).read(), voorkeur)
+            if data is not None and naam.endswith(".lz4"):
+                data = _lz4_frame(data)
+        except tarfile.TarError:
+            pass
+    if data is None or not data.startswith(b"ANDROID!"):
+        raise ValueError("geen %s gevonden in %s" % (" of ".join(voorkeur), os.path.basename(pad)))
+    return data
+
+
 def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, partitie_grootte=None):
     fout = controleer_busybox(busybox)
     if fout:
         raise ValueError("busybox: " + fout)
-    with open(bron, "rb") as f:
-        bi = bootimg.BootImage(f.read())
+    bi = bootimg.BootImage(lees_boot_bron(bron, prof.ramdisk_partitie or "boot"))
     if not bi.ramdisk_size:
         raise ValueError("deze boot-image heeft geen ramdisk (kijk of het toestel een init_boot-partitie heeft)")
     rd, soort = bootimg.uitpakken(bi.ramdisk)

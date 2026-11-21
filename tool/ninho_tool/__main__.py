@@ -171,7 +171,7 @@ def installeren():
         if S.backend.kan_lezen:
             boot_bron = os.path.join(S.backupmap, rdp + ".img")
         else:
-            boot_bron = ui.vraag_pad("Originele %s-image (uit de fabrieksimages)" % rdp)
+            boot_bron = ui.vraag_pad("Originele %s-image, of het firmwarebestand (fabrieks-zip, Samsung AP .tar.md5)" % rdp)
         ui.bezig("Ninho-boot-image bouwen")
         conf = bouwen.bouw_boot(boot_bron, os.path.join(WERK, "ninho-boot.img"), bb, S.prof, opties,
                                 partitie_grootte=grootte(rdp))
@@ -221,7 +221,7 @@ def images_bouwen():
     os.makedirs(WERK, exist_ok=True)
     try:
         if keuze == "boot":
-            bron = ui.vraag_pad("Originele boot- of init_boot-image")
+            bron = ui.vraag_pad("Originele boot-/init_boot-image, of firmware (zip, Samsung AP .tar.md5)")
             profielen = profiel.alle()
             p = ui.menu("Voor welk toestel?", [(i, x.naam) for i, x in enumerate(profielen)] +
                         [("auto", "Ander toestel (zonder scherm, alleen knoppen)")])

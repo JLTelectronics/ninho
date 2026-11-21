@@ -210,6 +210,56 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             bouwen.bouw_boot(self.p("uit.img"), self.p("x.img"), self.p("bb"), prof, ["linux", "herstel"])
 
+    def test_boot_uit_firmware(self):
+        import zipfile
+        img = boot_v2(b"K" * 100, ramdisk(), b"")
+        init_boot = boot_v2(b"", ramdisk(b"#!init-boot"), b"")
+        with tarfile.open(self.p("AP_test.tar.md5"), "w") as t:
+            for naam, data in (("boot.img", img), ("vbmeta.img", b"x")):
+                info = tarfile.TarInfo(naam)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        self.assertEqual(bouwen.lees_boot_bron(self.p("AP_test.tar.md5"), "BOOT"), img)
+        binnen = io.BytesIO()
+        with zipfile.ZipFile(binnen, "w") as z:
+            z.writestr("boot.img", img)
+            z.writestr("init_boot.img", init_boot)
+        with zipfile.ZipFile(self.p("factory.zip"), "w") as z:
+            z.writestr("toestel-1.0/image-toestel-1.0.zip", binnen.getvalue())
+        self.assertEqual(bouwen.lees_boot_bron(self.p("factory.zip"), "init_boot_a"), init_boot)
+        self.assertEqual(bouwen.lees_boot_bron(self.p("factory.zip"), "boot_b"), img)
+        with open(self.p("los.img"), "wb") as f:
+            f.write(img)
+        self.assertEqual(bouwen.lees_boot_bron(self.p("los.img")), img)
+        with zipfile.ZipFile(self.p("leeg.zip"), "w") as z:
+            z.writestr("readme.txt", "niets")
+        with self.assertRaises(ValueError):
+            bouwen.lees_boot_bron(self.p("leeg.zip"))
+
+    @unittest.skipUnless(shutil.which("lz4"), "lz4 nodig")
+    def test_boot_uit_lz4(self):
+        img = boot_v2(b"K" * 100, ramdisk(), b"")
+        with open(self.p("boot.img"), "wb") as f:
+            f.write(img)
+        subprocess.run(["lz4", "-q", self.p("boot.img"), self.p("boot.img.lz4")], check=True)
+        self.assertEqual(bouwen.lees_boot_bron(self.p("boot.img.lz4")), img)
+
+    @unittest.skipUnless(shutil.which("lz4"), "lz4 nodig")
+    def test_bouw_boot_lz4_legacy_ramdisk(self):
+        rd_cpio = cpio.schrijf([cpio.bestand("init", b"#!stock-lz4")])
+        rd = subprocess.run(["lz4", "-l", "-c"], input=rd_cpio, capture_output=True, check=True).stdout
+        self.assertEqual(bootimg.ramdisk_soort(rd), "lz4")
+        with open(self.p("boot.img"), "wb") as f:
+            f.write(boot_v2(b"K" * 100, rd, b""))
+        nep_busybox(self.p("bb"))
+        bouwen.bouw_boot(self.p("boot.img"), self.p("uit.img"), self.p("bb"), profiel.automatisch("mediatek", []),
+                         ["linux", "herstel"])
+        bi = bootimg.BootImage(open(self.p("uit.img"), "rb").read())
+        self.assertEqual(bootimg.ramdisk_soort(bi.ramdisk), "lz4")
+        entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        self.assertEqual(entries["init.stock"].data, b"#!stock-lz4")
+        self.assertIn("ninho/busybox", entries)
+
     def test_profiel_uit_log(self):
         from ninho_tool import profielhulp
         log = ("[2.5] ninho: scherm: 480,1440 32bpp stride=1920 modus=U:480x480p-60 naam=mtkfb\n"
