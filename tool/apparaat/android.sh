@@ -1,0 +1,60 @@
+D=/droid
+mkdir -p $D
+
+koppel() {
+  dev=$1 off=$2 doel=$3 opties=$4
+  l=$(losetup -f) || return 1
+  losetup $opties -o "$off" "$l" "$dev" || return 1
+  mount -t ext4 -o ro "$l" "$doel" 2>/dev/null || mount -t erofs -o ro "$l" "$doel" 2>/dev/null
+}
+
+if ! koppel "$DEV" "$ANDROID_OFF" $D -r; then
+  log "android: GSI koppelen mislukt"
+  return 1
+fi
+
+if [ -n "$VENDOR_OFF" ]; then
+  VDEV=$(vind_partitie "${VENDOR_PARTITIE:-super}")
+  koppel "$VDEV" "$VENDOR_OFF" $D/vendor -r || log "android: vendor koppelen mislukt"
+  if [ -n "$ODM_OFF" ]; then
+    koppel "$VDEV" "$ODM_OFF" $D/odm -r 2>/dev/null || log "android: odm koppelen mislukt"
+  fi
+fi
+mkdir -p /vendor && mount -o bind $D/vendor /vendor 2>/dev/null
+echo -n /vendor/firmware > /sys/module/firmware_class/parameters/path 2>/dev/null
+
+mount -t proc proc $D/proc
+mount -t sysfs sysfs $D/sys
+mount -o bind /dev $D/dev
+mount -t devpts devpts $D/dev/pts 2>/dev/null
+mount -t binder binder $D/dev/binderfs 2>/dev/null
+for m in apex linkerconfig metadata mnt tmp; do mount -t tmpfs tmpfs $D/$m 2>/dev/null; done
+
+LD=$(losetup -f)
+if [ -n "$DATA_OFF" ] && losetup -o "$DATA_OFF" "$LD" "$DEV"; then
+  magic=$(dd if="$LD" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  if [ "$magic" != "53ef" ]; then
+    log "android: /data voor het eerst aanmaken"
+    chroot $D /system/bin/mke2fs -t ext4 -b 4096 -L userdata "$LD" $((DATA_LEN / 4096)) 2>/dev/null
+  fi
+  mount -t ext4 -o noatime "$LD" $D/data || log "android: /data koppelen mislukt"
+fi
+grep -q " $D/data " /proc/mounts || { log "android: /data in RAM (niet blijvend)"; mount -t tmpfs tmpfs $D/data; }
+
+mkdir -p $D/sys/fs/selinux
+mount -t selinuxfs selinuxfs $D/sys/fs/selinux 2>/dev/null
+if [ "$(wc -c < $D/sys/fs/selinux/policy 2>/dev/null)" -lt 1000 ] 2>/dev/null; then
+  for p in $D/vendor/etc/selinux/precompiled_sepolicy $D/odm/etc/selinux/precompiled_sepolicy; do
+    [ -f "$p" ] && cat "$p" > $D/sys/fs/selinux/load 2>/dev/null && break
+  done
+fi
+echo 0 > $D/sys/fs/selinux/enforce 2>/dev/null
+
+log "android: init starten (experimenteel)"
+setsid unshare -p -f --mount-proc=$D/proc chroot $D /system/bin/init second_stage </dev/null >/dev/kmsg 2>&1 &
+APID=$!
+sleep 5
+while kill -0 $APID 2>/dev/null; do sleep 5; done
+log "android: gestopt, opnieuw opstarten"
+sync
+reboot -f

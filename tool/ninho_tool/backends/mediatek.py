@@ -1,0 +1,70 @@
+"""MediaTek via de BROM-USB-modus en het open mtkclient (github.com/bkerler/mtkclient)."""
+import os
+import re
+import shlex
+import sys
+
+from . import Backend, Partitie, draai, omgeving_pad, which
+
+GPT_REGEL = re.compile(r"^\s*([A-Za-z0-9_.\-]+?)\s*:\s+Offset\s+0x([0-9a-fA-F]+),\s+Length\s+0x([0-9a-fA-F]+)")
+
+
+def parse_gpt(tekst):
+    out = []
+    for regel in tekst.splitlines():
+        m = GPT_REGEL.match(regel)
+        if m:
+            out.append(Partitie(m.group(1), int(m.group(2), 16), int(m.group(3), 16)))
+    return out
+
+
+class MediaTek(Backend):
+    naam = "MediaTek (BROM, mtkclient)"
+    chip = "mediatek"
+    uitleg_verbinden = [
+        "Zet het toestel uit en haal de USB-kabel los.",
+        "Start de opdracht; de tool wacht op het toestel.",
+        "Sluit de USB-kabel aan zonder knoppen (of houd volume-omhoog/omlaag vast, afhankelijk van het toestel).",
+        "mtkclient pakt de verbinding vanzelf op.",
+    ]
+
+    def __init__(self):
+        self.map = omgeving_pad("MTKCLIENT", "~/mtkclient", "/opt/mtkclient")
+        self.extra = shlex.split(os.environ.get("NINHO_MTK_ARGS", ""))
+
+    def _cmd(self, args):
+        if self.map and os.path.isfile(os.path.join(self.map, "mtk.py")):
+            py = os.path.join(self.map, ".venv", "bin", "python")
+            if not os.path.isfile(py):
+                py = sys.executable
+            return [py, "mtk.py"] + args + self.extra, self.map
+        mtk = which("mtk")
+        if mtk:
+            return [mtk] + args + self.extra, None
+        return None, None
+
+    def beschikbaar(self):
+        cmd, _ = self._cmd([])
+        if not cmd:
+            return False, "mtkclient niet gevonden (zet MTKCLIENT=<map> of installeer 'mtk')"
+        return True, "mtkclient: " + (self.map or cmd[0])
+
+    def partities(self):
+        cmd, cwd = self._cmd(["printgpt"])
+        code, uit = draai(cmd, cwd, live=False)
+        lijst = parse_gpt(uit)
+        if code != 0 or not lijst:
+            raise RuntimeError("partitietabel lezen mislukt:\n" + uit[-800:])
+        return lijst
+
+    def lees(self, paren):
+        namen = ",".join(n for n, _ in paren)
+        bestanden = ",".join(os.path.abspath(b) for _, b in paren)
+        cmd, cwd = self._cmd(["r", namen, bestanden])
+        return draai(cmd, cwd)[0] == 0
+
+    def _schrijf(self, paren):
+        namen = ",".join(n for n, _ in paren)
+        bestanden = ",".join(os.path.abspath(b) for _, b in paren)
+        cmd, cwd = self._cmd(["w", namen, bestanden])
+        return draai(cmd, cwd)[0] == 0

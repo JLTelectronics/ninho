@@ -1,0 +1,59 @@
+"""Fastboot: voor toestellen waarvan de eigenaar de bootloader officieel heeft ontgrendeld."""
+import re
+
+from . import Backend, Partitie, draai, which
+
+GROOTTE = re.compile(r"partition-size:([A-Za-z0-9_\-]+):\s*0x([0-9a-fA-F]+)")
+
+
+def parse_getvar(tekst):
+    out = {}
+    for m in GROOTTE.finditer(tekst):
+        out[m.group(1)] = int(m.group(2), 16)
+    return [Partitie(n, 0, g) for n, g in sorted(out.items())]
+
+
+def is_ontgrendeld(tekst):
+    m = re.search(r"unlocked:\s*(\w+)", tekst)
+    return bool(m) and m.group(1).lower() in ("yes", "true")
+
+
+class Fastboot(Backend):
+    naam = "Fastboot (officieel ontgrendelde bootloader)"
+    chip = "fastboot"
+    kan_lezen = False
+    kan_tijdelijk = True
+    uitleg_verbinden = [
+        "Ontgrendel de bootloader eerst officieel via de fabrikant (Ontwikkelaarsopties > OEM-ontgrendeling).",
+        "Start het toestel in fastboot/bootloader-modus (meestal power + volume-omlaag).",
+        "Sluit USB aan.",
+    ]
+
+    def __init__(self):
+        self.tool = which("fastboot")
+
+    def beschikbaar(self):
+        if not self.tool:
+            return False, "fastboot niet gevonden (Android platform-tools)"
+        return True, "fastboot: " + self.tool
+
+    def partities(self):
+        code, uit = draai([self.tool, "getvar", "all"], live=False)
+        if code != 0:
+            raise RuntimeError("geen fastboot-toestel gevonden:\n" + uit[-500:])
+        if not is_ontgrendeld(uit):
+            raise RuntimeError("de bootloader is niet ontgrendeld. Ninho omzeilt geen vergrendeling: "
+                               "ontgrendel officieel via de fabrikant.")
+        return parse_getvar(uit)
+
+    def lees(self, paren):
+        raise RuntimeError("fastboot kan geen partities uitlezen; gebruik de fabrieksimages van de fabrikant als back-up")
+
+    def _schrijf(self, paren):
+        for naam, bron in paren:
+            if draai([self.tool, "flash", naam, bron])[0] != 0:
+                return False
+        return True
+
+    def tijdelijk_opstarten(self, image):
+        return draai([self.tool, "boot", image])[0] == 0

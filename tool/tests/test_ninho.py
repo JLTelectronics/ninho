@@ -1,0 +1,247 @@
+import gzip
+import io
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ninho_tool import bootimg, bouwen, cpio, lpmeta, profiel, scherm, schijf, sparse  # noqa: E402
+from ninho_tool import backends  # noqa: E402
+from ninho_tool.backends import fastboot, mediatek, rockchip  # noqa: E402
+
+APPARAAT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "apparaat")
+
+
+def boot_v2(kernel, ramdisk, dtb, page=2048):
+    kop = bytearray(page)
+    kop[:8] = b"ANDROID!"
+    struct.pack_into("<10I", kop, 8, len(kernel), 0x8000, len(ramdisk), 0x1000000, 0, 0, 0x100, page, 2, 0)
+    struct.pack_into("<I", kop, 1644, 1660)
+    struct.pack_into("<I", kop, 1648, len(dtb))
+    pad = lambda b: b + b"\0" * ((-len(b)) % page)
+    return bytes(kop) + pad(kernel) + pad(ramdisk) + pad(dtb)
+
+
+def boot_v4(kernel, ramdisk, sig=b""):
+    kop = bytearray(4096)
+    kop[:8] = b"ANDROID!"
+    struct.pack_into("<4I", kop, 8, len(kernel), len(ramdisk), 0, 1584)
+    struct.pack_into("<I", kop, 40, 4)
+    struct.pack_into("<I", kop, 1580, len(sig))
+    pad = lambda b: b + b"\0" * ((-len(b)) % 4096)
+    return bytes(kop) + pad(kernel) + pad(ramdisk) + pad(sig)
+
+
+def ramdisk(init_inhoud=b"#!stock-init"):
+    return gzip.compress(cpio.schrijf([cpio.bestand("init", init_inhoud), cpio.map_("system"),
+                                       cpio.link("sbin", "system/bin")]))
+
+
+def nep_busybox(pad, machine=183, statisch=True):
+    elf = bytearray(64 + 56)
+    elf[:4] = b"\x7fELF"
+    elf[4], elf[5] = 2, 1
+    struct.pack_into("<H", elf, 18, machine)
+    struct.pack_into("<Q", elf, 32, 64)
+    struct.pack_into("<HH", elf, 54, 56, 1)
+    struct.pack_into("<I", elf, 64, 1 if statisch else 3)
+    with open(pad, "wb") as f:
+        f.write(elf + b"busybox")
+
+
+class Test(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="ninho-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def p(self, naam):
+        return os.path.join(self.t, naam)
+
+    def test_cpio_heen_en_terug(self):
+        e = [cpio.bestand("a/b", b"hallo", 0o644), cpio.map_("a"), cpio.link("l", "a/b")]
+        terug = cpio.lees(cpio.schrijf(e))
+        self.assertEqual([(x.naam, x.mode, x.data) for x in terug], [(x.naam, x.mode, x.data) for x in e])
+
+    def test_bootimg_v2_ramdisk_vervangen(self):
+        img = boot_v2(b"K" * 5000, ramdisk(), b"D" * 300)
+        bi = bootimg.BootImage(img)
+        nieuw = bi.met_ramdisk(b"R" * 9000)
+        bi2 = bootimg.BootImage(nieuw)
+        self.assertEqual(bi2.ramdisk, b"R" * 9000)
+        self.assertEqual(bi2.data[bi2.kernel_off:bi2.kernel_off + 5000], b"K" * 5000)
+        self.assertEqual(bi2.rest[:300], b"D" * 300)
+
+    def test_bootimg_v4(self):
+        bi = bootimg.BootImage(boot_v4(b"", ramdisk(), b"S" * 100))
+        self.assertEqual(bi.versie, 4)
+        bi2 = bootimg.BootImage(bi.met_ramdisk(b"X" * 123))
+        self.assertEqual(bi2.ramdisk, b"X" * 123)
+        self.assertEqual(bi2.rest[:100], b"S" * 100)
+
+    def test_sparse(self):
+        blk = 4096
+        raw = os.urandom(blk * 2)
+        chunks = [struct.pack("<HHII", sparse.RAW, 0, 2, 12 + len(raw)) + raw,
+                  struct.pack("<HHII", sparse.FILL, 0, 3, 16) + b"\xab\xcd\xef\x01",
+                  struct.pack("<HHII", sparse.DONT_CARE, 0, 4, 12)]
+        kop = struct.pack("<IHHHHIIII", sparse.MAGIC, 1, 0, 28, 12, blk, 9, len(chunks), 0)
+        with open(self.p("s.img"), "wb") as f:
+            f.write(kop + b"".join(chunks))
+        self.assertTrue(sparse.is_sparse(self.p("s.img")))
+        sparse.naar_raw(self.p("s.img"), self.p("r.img"))
+        data = open(self.p("r.img"), "rb").read()
+        self.assertEqual(len(data), 9 * blk)
+        self.assertEqual(data[:2 * blk], raw)
+        self.assertEqual(data[2 * blk:5 * blk], b"\xab\xcd\xef\x01" * (3 * blk // 4))
+        self.assertEqual(data[5 * blk:], b"\0" * 4 * blk)
+
+    def test_lpmeta(self):
+        buf = bytearray(4096 * 3 + 65536)
+        struct.pack_into("<II", buf, 4096, lpmeta.GEOMETRY_MAGIC, 52)
+        struct.pack_into("<III", buf, 4096 + 40, 65536, 2, 4096)
+        h = 4096 * 3
+        hsize = 128
+        p_off, e_off = 0, 52 * 2
+        struct.pack_into("<IHHI", buf, h, lpmeta.HEADER_MAGIC, 10, 2, hsize)
+        struct.pack_into("<6I", buf, h + 80, p_off, 2, 52, e_off, 2, 24)
+        t = h + hsize
+        for i, (naam, ext) in enumerate([("system_a", 0), ("vendor_a", 1)]):
+            buf[t + i * 52:t + i * 52 + len(naam)] = naam.encode()
+            struct.pack_into("<IIII", buf, t + i * 52 + 36, 0, ext, 1, 0)
+        struct.pack_into("<QIQI", buf, t + e_off, 1000, 0, 2048, 0)
+        struct.pack_into("<QIQI", buf, t + e_off + 24, 500, 0, 9000, 0)
+        delen = lpmeta.lees(io.BytesIO(bytes(buf)))
+        naam, (off, lengte) = lpmeta.vind(delen, "vendor")
+        self.assertEqual((naam, off, lengte), ("vendor_a", 9000 * 512, 500 * 512))
+
+    def test_schijf(self):
+        with open(self.p("g"), "wb") as f:
+            f.write(b"G" * 3000)
+        with open(self.p("l"), "wb") as f:
+            f.write(b"L" * 5000)
+        kop = schijf.bouw(self.p("d"), self.p("g"), self.p("l"), {"VENDOR_OFF": 123}, userdata_grootte=2 << 30)
+        data = open(self.p("d"), "rb").read()
+        terug = schijf.lees_kop(data)
+        self.assertEqual(int(terug["ANDROID_OFF"]), kop["ANDROID_OFF"])
+        self.assertEqual(terug["VENDOR_OFF"], "123")
+        self.assertEqual(data[kop["ANDROID_OFF"]:kop["ANDROID_OFF"] + 3000], b"G" * 3000)
+        self.assertEqual(data[kop["LINUX_OFF"]:kop["LINUX_OFF"] + 5000], b"L" * 5000)
+        self.assertEqual(data[kop["DATA_OFF"]:kop["DATA_OFF"] + 4096], b"\0" * 4096)
+        self.assertLessEqual(kop["DATA_OFF"] + kop["DATA_LEN"], 2 << 30)
+        with self.assertRaises(ValueError):
+            schijf.indeling(100 << 20, 0, userdata_grootte=10 << 20)
+        with self.assertRaises(ValueError):
+            schijf.indeling(100 << 20, 0, userdata_grootte=600 << 20)
+        kop, _ = schijf.indeling(0, 100 << 20, userdata_grootte=600 << 20)
+        self.assertNotIn("DATA_OFF", kop)
+
+    def test_veiligheid(self):
+        for ok in ("boot_a", "init_boot_b", "userdata", "para"):
+            self.assertTrue(profiel.mag_schrijven(ok), ok)
+        for nee in ("nvram", "nvdata", "seccfg", "proinfo", "md1img_a", "system", "super", "preloader", "lk_a",
+                    "vbmeta_a", "efs", "modemst1"):
+            self.assertFalse(profiel.mag_schrijven(nee), nee)
+
+        class Nep(backends.Backend):
+            def _schrijf(self, paren):
+                raise AssertionError("mag hier niet komen")
+        with self.assertRaises(backends.GeweigerdFout):
+            Nep().schrijf([("boot_a", "x"), ("nvdata", "y")])
+
+    def test_backends_parsen(self):
+        gpt = ("boot_a:              Offset 0x0000000006000000, Length 0x0000000002000000, Flags 0x00000000\n"
+               "userdata:            Offset 0x00000002c0000000, Length 0x0000000cc0000000, Flags 0x00000000\n")
+        lijst = mediatek.parse_gpt(gpt)
+        self.assertEqual([(p.naam, p.start, p.grootte) for p in lijst],
+                         [("boot_a", 0x6000000, 0x2000000), ("userdata", 0x2c0000000, 0xcc0000000)])
+        ppt = "**********Partition Info(GPT)**********\nNO  LBA       Name\n00  00004000  uboot\n01  00006000  boot\n02  00010000  userdata\n"
+        r = rockchip.parse_ppt(ppt, 0x20000 + 34)
+        self.assertEqual([(p.naam, p.grootte) for p in r],
+                         [("uboot", 0x2000 * 512), ("boot", 0xA000 * 512), ("userdata", 0x10000 * 512)])
+        gv = "(bootloader) partition-size:boot_a: 0x4000000\n(bootloader) unlocked: yes\n"
+        self.assertEqual(fastboot.parse_getvar(gv)[0].grootte, 0x4000000)
+        self.assertTrue(fastboot.is_ontgrendeld(gv))
+        self.assertFalse(fastboot.is_ontgrendeld("(bootloader) unlocked: no"))
+
+    def test_scherm(self):
+        c, vakken = scherm.menu(480, 480, ["Android (GSI)", "Linux", "Herstel (USB)"], 1, rond=True)
+        self.assertEqual(len(c.naar("bgra8888")), 480 * 480 * 4)
+        self.assertEqual(len(c.naar("rgb565")), 480 * 480 * 2)
+        self.assertEqual(len(vakken), 3)
+        for y0, y1 in vakken:
+            self.assertTrue(0 < y0 < y1 < 480)
+
+    def test_busybox_controle(self):
+        nep_busybox(self.p("bb"))
+        self.assertIsNone(bouwen.controleer_busybox(self.p("bb")))
+        nep_busybox(self.p("bb2"), machine=62)
+        self.assertIn("ARM64", bouwen.controleer_busybox(self.p("bb2")))
+        nep_busybox(self.p("bb3"), statisch=False)
+        self.assertIn("statisch", bouwen.controleer_busybox(self.p("bb3")))
+
+    def test_bouw_boot(self):
+        with open(self.p("boot.img"), "wb") as f:
+            f.write(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300))
+        nep_busybox(self.p("bb"))
+        prof = profiel.alle()[0]
+        conf = bouwen.bouw_boot(self.p("boot.img"), self.p("uit.img"), self.p("bb"), prof,
+                                ["android", "linux", "herstel"], partitie_grootte=1 << 20)
+        self.assertEqual(os.path.getsize(self.p("uit.img")), 1 << 20)
+        bi = bootimg.BootImage(open(self.p("uit.img"), "rb").read())
+        entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        self.assertEqual(entries["init.stock"].data, b"#!stock-init")
+        self.assertTrue(entries["init"].data.startswith(b"#!/ninho/busybox sh"))
+        for n in ("ninho/busybox", "ninho/lib.sh", "ninho/linux.sh", "ninho/android.sh", "ninho/ninho.conf",
+                  "ninho/scherm/menu_0.gz", "ninho/scherm/start_linux.gz", "ninho/scherm/herstel.gz", "sbin"):
+            self.assertIn(n, entries)
+        self.assertEqual(len(gzip.decompress(entries["ninho/scherm/menu_2.gz"].data)), 480 * 480 * 4)
+        tekst = entries["ninho/ninho.conf"].data.decode()
+        self.assertIn('OPTIES="android linux herstel"', tekst)
+        self.assertIn("VAK_2=", tekst)
+        self.assertEqual(conf["SCHERM_BPP"], 32)
+        with self.assertRaises(ValueError):
+            bouwen.bouw_boot(self.p("uit.img"), self.p("x.img"), self.p("bb"), prof, ["linux", "herstel"])
+
+    @unittest.skipUnless(bouwen.vind_mke2fs() and shutil.which("debugfs"), "mke2fs/debugfs nodig")
+    def test_linux_image_uit_tarball_houdt_eigenaar(self):
+        tpad = self.p("rootfs.tar")
+        with tarfile.open(tpad, "w") as t:
+            for d, uid in (("sbin", 0), ("home", 0), ("home/gebruiker", 1000)):
+                info = tarfile.TarInfo(d)
+                info.type, info.mode, info.uid, info.gid = tarfile.DIRTYPE, 0o755, uid, uid
+                t.addfile(info)
+            for naam, data, uid in (("sbin/init", b"#!/bin/sh\n", 0), ("home/gebruiker/x", b"hoi", 1000)):
+                info = tarfile.TarInfo(naam)
+                info.size, info.uid, info.gid, info.mode = len(data), uid, uid, 0o755
+                t.addfile(info, io.BytesIO(data))
+        img = bouwen.bouw_linux(tpad, self.p("l.ext4"), extra_mb=8)
+        uit = subprocess.run(["debugfs", "-R", "stat /home/gebruiker/x", img], capture_output=True, text=True).stdout
+        self.assertIn("User:  1000", uit)
+        uit = subprocess.run(["debugfs", "-R", "stat /sbin/init", img], capture_output=True, text=True).stdout
+        self.assertIn("User:     0", uit)
+
+    @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
+    def test_apparaat_leest_kop(self):
+        schijf.bouw(self.p("d"), None, None, {"LINUX_OFF": 1048576, "RARE": "x;rm -rf /"})
+        uit = subprocess.run(["busybox", "sh", "-c", '. "%s/lib.sh"; lees_kop "%s" && echo "L=$LINUX_OFF R=$RARE"'
+                              % (APPARAAT, self.p("d"))], capture_output=True, text=True,
+                             env={"NINHO_TMP": self.t, "PATH": os.environ["PATH"]}).stdout
+        self.assertEqual(uit.strip(), "L=1048576 R=")
+
+    @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
+    def test_apparaat_scripts_syntax(self):
+        for f in ("init", "lib.sh", "linux.sh", "android.sh"):
+            r = subprocess.run(["busybox", "sh", "-n", os.path.join(APPARAAT, f)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f + ": " + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

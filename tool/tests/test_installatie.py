@@ -1,0 +1,182 @@
+import builtins
+import hashlib
+import io
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from test_ninho import boot_v2, nep_busybox, ramdisk  # noqa: E402
+from ninho_tool import backends, bootimg, bouwen, cpio, lpmeta, schijf  # noqa: E402
+import ninho_tool.__main__ as hoofd  # noqa: E402
+
+MB = 1 << 20
+
+
+def super_img(pad, grootte):
+    buf = bytearray(64 * 1024)
+    struct.pack_into("<II", buf, 4096, lpmeta.GEOMETRY_MAGIC, 52)
+    struct.pack_into("<III", buf, 4096 + 40, 32768, 2, 4096)
+    h = 4096 * 3
+    struct.pack_into("<IHHI", buf, h, lpmeta.HEADER_MAGIC, 10, 2, 128)
+    struct.pack_into("<6I", buf, h + 80, 0, 1, 52, 52, 1, 24)
+    t = h + 128
+    buf[t:t + 8] = b"vendor_a"
+    struct.pack_into("<IIII", buf, t + 36, 0, 0, 1, 0)
+    struct.pack_into("<QIQI", buf, t + 52, 2048, 0, 4096, 0)
+    with open(pad, "wb") as f:
+        f.write(buf)
+        f.truncate(grootte)
+
+
+class NepToestel(backends.Backend):
+    naam = "Nep-MediaTek"
+    chip = "mediatek"
+
+    def __init__(self, map_, partities):
+        self.map = map_
+        self.lijst = partities
+
+    def beschikbaar(self):
+        return True, "nep"
+
+    def partities(self):
+        return [backends.Partitie(n, 0, os.path.getsize(os.path.join(self.map, n))) for n in self.lijst]
+
+    def lees(self, paren):
+        for naam, doel in paren:
+            shutil.copyfile(os.path.join(self.map, naam), doel)
+        return True
+
+    def _schrijf(self, paren):
+        for naam, bron in paren:
+            doel = os.path.join(self.map, naam)
+            if os.path.getsize(bron) > os.path.getsize(doel):
+                raise RuntimeError("te groot voor " + naam)
+            with open(bron, "rb") as b, open(doel, "r+b") as d:
+                shutil.copyfileobj(b, d)
+        return True
+
+
+def h(pad, n=None):
+    with open(pad, "rb") as f:
+        return hashlib.sha256(f.read(n) if n else f.read()).hexdigest()
+
+
+@unittest.skipUnless(bouwen.vind_mke2fs(), "mke2fs nodig")
+class Installatie(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="ninho-inst-")
+        self.dev = os.path.join(self.t, "toestel")
+        os.makedirs(self.dev)
+        with open(os.path.join(self.dev, "boot_a"), "wb") as f:
+            f.write(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300))
+            f.truncate(8 * MB)
+        for naam, inhoud in (("para", b"boot-recovery\0" + os.urandom(4000)), ("nvdata", os.urandom(MB)),
+                             ("logo", os.urandom(4096)), ("md1img_a", os.urandom(MB))):
+            with open(os.path.join(self.dev, naam), "wb") as f:
+                f.write(inhoud)
+        super_img(os.path.join(self.dev, "super"), 8 * MB)
+        with open(os.path.join(self.dev, "userdata"), "wb") as f:
+            f.write(b"OUD-ANDROID-DATA" * 100)
+            f.truncate(3 << 30)
+        self.toestel = NepToestel(self.dev, ["boot_a", "para", "nvdata", "md1img_a", "logo", "super", "userdata"])
+        self.nv = h(os.path.join(self.dev, "nvdata"))
+        self.md = h(os.path.join(self.dev, "md1img_a"))
+        self.boot_orig = h(os.path.join(self.dev, "boot_a"))
+        self.para_orig = h(os.path.join(self.dev, "para"))
+        nep_busybox(os.path.join(self.t, "bb"))
+        subprocess.run(["mke2fs", "-q", "-t", "ext4", os.path.join(self.t, "gsi.img"), "16M"], check=True)
+        tpad = os.path.join(self.t, "rootfs.tar")
+        with tarfile.open(tpad, "w") as tar:
+            d = tarfile.TarInfo("sbin")
+            d.type, d.mode = tarfile.DIRTYPE, 0o755
+            tar.addfile(d)
+            i = tarfile.TarInfo("sbin/init")
+            i.size, i.mode = 10, 0o755
+            tar.addfile(i, io.BytesIO(b"#!/bin/sh\n"))
+        self.tar = tpad
+        hoofd.WERK = os.path.join(self.t, "werk")
+        hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
+        orig = backends.alle
+        backends.alle = lambda: [self.toestel]
+        self.addCleanup(setattr, backends, "alle", orig)
+
+    def tearDown(self):
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def sessie(self, invoer, functie):
+        regels = iter(invoer)
+        orig = builtins.input
+        builtins.input = lambda _="": next(regels)
+        try:
+            with redirect_stdout(io.StringIO()) as uit:
+                functie()
+        finally:
+            builtins.input = orig
+        return uit.getvalue()
+
+    def test_volledige_installatie_en_terugzetten(self):
+        uit = self.sessie(["1"], hoofd.verbinden)
+        self.assertIn("DASH01", uit)
+        bmap = os.path.join(self.t, "backup")
+        self.sessie([bmap, "n"], hoofd.maak_backup)
+        self.assertEqual(hoofd.S.backupmap, bmap)
+        self.assertTrue(os.path.isfile(os.path.join(bmap, "uniek", "nvdata.img")))
+
+        uit = self.sessie(["1", os.path.join(self.t, "gsi.img"), self.tar, "64", os.path.join(self.t, "bb"), "JA"],
+                          hoofd.installeren)
+        self.assertIn("Ninho geïnstalleerd", uit, uit)
+
+        self.assertEqual(h(os.path.join(self.dev, "nvdata")), self.nv, "nvdata is aangeraakt!")
+        self.assertEqual(h(os.path.join(self.dev, "md1img_a")), self.md, "modem is aangeraakt!")
+        with open(os.path.join(self.dev, "para"), "rb") as f:
+            self.assertEqual(f.read(2048), b"\0" * 2048)
+        with open(os.path.join(self.dev, "boot_a"), "rb") as f:
+            bi = bootimg.BootImage(f.read())
+        namen = {e.naam for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        self.assertTrue({"init", "init.stock", "ninho/busybox", "ninho/ninho.conf"} <= namen)
+        with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            kop = schijf.lees_kop(f.read(4096))
+        self.assertEqual(kop["VENDOR_OFF"], str(4096 * 512))
+        self.assertIn("ANDROID_OFF", kop)
+        self.assertIn("LINUX_OFF", kop)
+        self.assertGreaterEqual(int(kop["DATA_LEN"]), 1 << 30)
+        with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            f.seek(int(kop["LINUX_OFF"]) + 1080)
+            self.assertEqual(f.read(2), b"\x53\xef")
+
+        uit = self.sessie([bmap, "JA"], hoofd.terugzetten)
+        self.assertIn("Teruggezet", uit, uit)
+        self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)
+        self.assertEqual(h(os.path.join(self.dev, "para")), self.para_orig)
+        self.assertEqual(h(os.path.join(self.dev, "nvdata")), self.nv)
+        with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            self.assertEqual(f.read(16 * MB), b"\0" * (16 * MB))
+
+    def test_installeren_zonder_backup_geweigerd(self):
+        self.sessie(["1"], hoofd.verbinden)
+        uit = self.sessie([], hoofd.installeren)
+        self.assertIn("back-up", uit)
+        self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)
+
+    def test_geen_bevestiging_niets_geschreven(self):
+        self.sessie(["1"], hoofd.verbinden)
+        self.sessie([os.path.join(self.t, "backup"), "n"], hoofd.maak_backup)
+        uit = self.sessie(["2", self.tar, "64", os.path.join(self.t, "bb"), "nee"], hoofd.installeren)
+        self.assertIn("niets geschreven", uit)
+        self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)
+        with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            self.assertEqual(f.read(16), b"OUD-ANDROID-DATA")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -35,6 +35,12 @@ A Ninho device promises its owner:
 | [docs/requirements.md](docs/requirements.md) | The concrete hardware and software requirements for a Ninho device. |
 | [docs/rk3566.md](docs/rk3566.md) | How the requirements map onto the Rockchip RK3566 (Radxa CM3). |
 
+## Tool
+[`tool/`](tool) contains the **Ninho tool** (v0.1, experimental): a terminal app that backs up a device and
+installs a small open boot system with a menu for Android (GSI), Linux or a recovery shell. It supports
+MediaTek (BROM), Rockchip (MaskROM) and devices with an officially unlocked bootloader (fastboot), and never
+bypasses a lock. See [tool/README.md](tool/README.md).
+
 ## Licence
-The documents in this repository are licensed under [CC BY-SA 4.0](LICENSE). Code added later will be
-licensed under the GNU GPLv3. The Ninho and Pardal names and logos are not covered by these licences.
+The documents in this repository are licensed under [CC BY-SA 4.0](LICENSE). The code in [`tool/`](tool) is
+licensed under the [GNU GPLv3](tool/LICENSE). The Ninho and Pardal names and logos are not covered by these licences.

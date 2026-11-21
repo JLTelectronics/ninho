@@ -1,0 +1,170 @@
+"""Images bouwen: Linux-rootfs, GSI, de Ninho-boot-image en para."""
+import gzip
+import os
+import shutil
+import stat
+import struct
+import subprocess
+import tarfile
+
+from . import VERSIE, bootimg, cpio, scherm, sparse
+
+HIER = os.path.dirname(os.path.abspath(__file__))
+APPARAAT = os.path.join(os.path.dirname(HIER), "apparaat")
+
+LABELS = {"linux": "Linux", "android": "Android (GSI)", "herstel": "Herstel (USB)"}
+START = {"linux": "Linux start...", "android": "Android start...", "herstel": "Herstelmodus"}
+
+
+def controleer_busybox(pad):
+    with open(pad, "rb") as f:
+        kop = f.read(64)
+        if kop[:4] != b"\x7fELF" or kop[4] != 2 or kop[5] != 1:
+            return "geen 64-bit ELF-programma"
+        machine = struct.unpack_from("<H", kop, 18)[0]
+        if machine != 183:
+            return "niet voor ARM64 (aarch64) gebouwd"
+        phoff, = struct.unpack_from("<Q", kop, 32)
+        phentsize, phnum = struct.unpack_from("<HH", kop, 54)
+        for i in range(phnum):
+            f.seek(phoff + i * phentsize)
+            if struct.unpack("<I", f.read(4))[0] == 3:
+                return "niet statisch gelinkt (heeft een dynamische loader nodig)"
+    return None
+
+
+def vind_mke2fs():
+    for p in (shutil.which("mke2fs"), "/opt/homebrew/opt/e2fsprogs/sbin/mke2fs",
+              "/usr/local/opt/e2fsprogs/sbin/mke2fs", "/sbin/mke2fs", "/usr/sbin/mke2fs"):
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def _inhoud_grootte(bron):
+    if os.path.isdir(bron):
+        n = 0
+        for w, _, fs in os.walk(bron):
+            for f in fs:
+                try:
+                    n += os.lstat(os.path.join(w, f)).st_size
+                except OSError:
+                    pass
+        return n
+    with tarfile.open(bron) as t:
+        return sum(m.size for m in t.getmembers())
+
+
+def bouw_linux(bron, doel, extra_mb=1024):
+    """bron: rootfs-tarball, map of al een ext4-image."""
+    with open(bron, "rb") as f:
+        f.seek(1080)
+        if f.read(2) == b"\x53\xef":
+            shutil.copyfile(bron, doel)
+            return doel
+    mke2fs = vind_mke2fs()
+    if not mke2fs:
+        raise RuntimeError("mke2fs niet gevonden (brew install e2fsprogs / apt install e2fsprogs)")
+    inhoud = _inhoud_grootte(bron)
+    mb = int(inhoud * 1.25 / (1 << 20)) + 256 + int(extra_mb)
+    if os.path.exists(doel):
+        os.remove(doel)
+    r = subprocess.run([mke2fs, "-q", "-t", "ext4", "-L", "ninho-linux", "-E", "root_owner=0:0",
+                        "-d", bron, doel, "%dM" % mb], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("mke2fs mislukt (heeft je mke2fs tarball-ondersteuning? versie 1.47+): " + r.stderr[-400:])
+    return doel
+
+
+def bouw_gsi(bron, doel, voortgang=None):
+    if sparse.is_sparse(bron):
+        sparse.naar_raw(bron, doel, voortgang)
+        bron = doel
+    with open(bron, "rb") as f:
+        f.seek(1024)
+        sb = f.read(64)
+    if sb[56:58] != b"\x53\xef" and struct.unpack_from("<I", sb, 0)[0] != 0xE0F5E1E2:
+        raise ValueError("dit lijkt geen GSI-systeemimage (geen ext4 of erofs)")
+    if bron != doel:
+        shutil.copyfile(bron, doel)
+    return doel
+
+
+def _schermen(prof, opties):
+    if not (prof.breedte and prof.hoogte):
+        return {}, {}
+    w, h, fmt = prof.breedte, prof.hoogte, prof.formaat
+    beelden, conf = {}, {}
+    labels = [LABELS[o] for o in opties]
+    for i in range(len(opties)):
+        c, vakken = scherm.menu(w, h, labels, i, prof.rond)
+        beelden["menu_%d" % i] = c.naar(fmt)
+        if i == 0:
+            for n, (y0, y1) in enumerate(vakken):
+                conf["VAK_%d" % n] = "%d %d" % (y0, y1)
+    for o in opties:
+        beelden["start_" + o] = scherm.melding(w, h, START[o], "druk een knop voor het menu", prof.rond).naar(fmt)
+    beelden["herstel"] = scherm.melding(w, h, "Herstelmodus", "telnet 10.0.0.1 via USB", prof.rond).naar(fmt)
+    conf.update({"SCHERM_W": w, "SCHERM_H": h, "SCHERM_BPP": 16 if fmt == "rgb565" else 32,
+                 "TOUCH_MAX_Y": prof.touch_max_y or h})
+    return beelden, conf
+
+
+def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, partitie_grootte=None):
+    fout = controleer_busybox(busybox)
+    if fout:
+        raise ValueError("busybox: " + fout)
+    with open(bron, "rb") as f:
+        bi = bootimg.BootImage(f.read())
+    if not bi.ramdisk_size:
+        raise ValueError("deze boot-image heeft geen ramdisk (kijk of het toestel een init_boot-partitie heeft)")
+    rd, soort = bootimg.uitpakken(bi.ramdisk)
+    entries = cpio.lees(rd)
+    namen = {e.naam for e in entries}
+    if "init.stock" in namen:
+        raise ValueError("deze boot-image bevat al Ninho; gebruik de originele uit je back-up")
+    for e in entries:
+        if e.naam == "init":
+            e.naam = "init.stock"
+    beelden, sconf = _schermen(prof, opties)
+    conf = {"NINHO_VERSIE": VERSIE, "OPTIES": " ".join(opties), "STANDAARD": standaard or opties[0],
+            "TIMEOUT": int(timeout)}
+    conf.update(sconf)
+    conf_tekst = "".join('%s="%s"\n' % (k, conf[k]) for k in sorted(conf))
+    nieuw = [cpio.map_("ninho"), cpio.map_("ninho/scherm")]
+    with open(busybox, "rb") as f:
+        nieuw.append(cpio.bestand("ninho/busybox", f.read(), 0o755))
+    for naam in ("lib.sh", "linux.sh", "android.sh"):
+        with open(os.path.join(APPARAAT, naam), "rb") as f:
+            nieuw.append(cpio.bestand("ninho/" + naam, f.read(), 0o644))
+    nieuw.append(cpio.bestand("ninho/ninho.conf", conf_tekst.encode(), 0o644))
+    for naam, data in beelden.items():
+        nieuw.append(cpio.bestand("ninho/scherm/%s.gz" % naam, gzip.compress(data, 9, mtime=0), 0o644))
+    with open(os.path.join(APPARAAT, "init"), "rb") as f:
+        nieuw.append(cpio.bestand("init", f.read(), 0o755))
+    for d in ("proc", "sys", "dev", "tmp", "mnt"):
+        if d not in namen:
+            nieuw.append(cpio.map_(d))
+    data = bi.met_ramdisk(bootimg.inpakken(cpio.schrijf(entries + nieuw), soort))
+    if partitie_grootte:
+        if len(data) > partitie_grootte:
+            raise ValueError("nieuwe boot-image (%d MB) past niet in de partitie (%d MB)"
+                             % (len(data) >> 20, partitie_grootte >> 20))
+        data += b"\0" * (partitie_grootte - len(data))
+    with open(doel, "wb") as f:
+        f.write(data)
+    return conf
+
+
+def bouw_para(bron, doel, nul_bytes=2048):
+    shutil.copyfile(bron, doel)
+    with open(doel, "r+b") as f:
+        f.write(b"\0" * nul_bytes)
+    return doel
+
+
+def wis_begin(doel, mb=16):
+    with open(doel, "wb") as f:
+        f.truncate(mb << 20)
+    os.chmod(doel, stat.S_IRUSR | stat.S_IWUSR)
+    return doel

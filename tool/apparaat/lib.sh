@@ -1,0 +1,182 @@
+T=${NINHO_TMP:-/tmp}
+log() { echo "ninho: $*" > /dev/kmsg 2>/dev/null || echo "ninho: $*" >&2; }
+
+waakhond() {
+  for w in /dev/watchdog /dev/watchdog0; do
+    [ -e "$w" ] || continue
+    ( while :; do printf '1' > "$w" 2>/dev/null; sleep 2; done ) &
+    echo $! >> $T/achtergrond
+    return
+  done
+}
+
+scherm_aan() {
+  for b in /sys/class/backlight/*/brightness /sys/class/leds/lcd-backlight/brightness; do
+    [ -e "$b" ] || continue
+    m=$(cat "${b%/*}/max_brightness" 2>/dev/null)
+    echo "${m:-255}" > "$b" 2>/dev/null
+  done
+  echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null
+}
+
+vind_partitie() {
+  for u in /sys/class/block/*/uevent; do
+    grep -qx "PARTNAME=$1" "$u" 2>/dev/null || continue
+    d=$(sed -n 's/^DEVNAME=//p' "$u")
+    if [ ! -b "/dev/$d" ]; then
+      ma=$(sed -n 's/^MAJOR=//p' "$u"); mi=$(sed -n 's/^MINOR=//p' "$u")
+      mknod "/dev/$d" b "$ma" "$mi" 2>/dev/null
+    fi
+    echo "/dev/$d"
+    return 0
+  done
+  return 1
+}
+
+lees_kop() {
+  dd if="$1" bs=4096 count=1 2>/dev/null | tr -d '\000' > $T/kop
+  [ "$(head -n 1 $T/kop)" = "NINHO1" ] || return 1
+  grep -E '^[A-Z][A-Z0-9_]*=[A-Za-z0-9_./-]*$' $T/kop > $T/kop.sh
+  . $T/kop.sh
+  return 0
+}
+
+stop_achtergrond() {
+  [ -f $T/achtergrond ] && kill $(cat $T/achtergrond) 2>/dev/null
+  rm -f $T/achtergrond
+}
+
+origineel() {
+  stop_achtergrond
+  [ -e /init.stock ] || { log "geen /init.stock"; herstel_shell; }
+  cd /
+  umount -l /tmp /dev /sys /proc 2>/dev/null
+  exec /init.stock "$@"
+}
+
+FB=/dev/fb0
+fb_klaar() {
+  [ -e $FB ] || FB=/dev/graphics/fb0
+  [ -e $FB ] || return 1
+  bpp=$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)
+  [ -z "$bpp" ] || [ "$bpp" = "$SCHERM_BPP" ] || { log "fb heeft ${bpp}bpp, verwacht $SCHERM_BPP"; return 1; }
+  return 0
+}
+
+toon() {
+  f=/ninho/scherm/$1.gz
+  [ -e "$f" ] && fb_klaar || return 0
+  echo 0,0 > /sys/class/graphics/fb0/pan 2>/dev/null
+  rij=$((SCHERM_W * SCHERM_BPP / 8))
+  s=$(cat /sys/class/graphics/fb0/stride 2>/dev/null)
+  if [ -z "$s" ] || [ "$s" = "$rij" ]; then
+    zcat "$f" > $FB 2>/dev/null
+  else
+    zcat "$f" > $T/beeld
+    y=0
+    while [ $y -lt $SCHERM_H ]; do
+      { dd if=$T/beeld bs=$rij skip=$y count=1 2>/dev/null; dd if=/dev/zero bs=$((s - rij)) count=1 2>/dev/null; } |
+        dd of=$FB bs=$s seek=$y count=1 conv=notrunc iflag=fullblock 2>/dev/null
+      y=$((y + 1))
+    done
+    rm -f $T/beeld
+  fi
+}
+
+invoer_lezer() {
+  exec 4<"$1"
+  while :; do
+    r=$(dd bs=24 count=1 <&4 2>/dev/null | od -An -tu2 -v -w24)
+    if [ -z "$r" ]; then
+      [ -n "$INVOER_EENMALIG" ] && return
+      sleep 1
+      continue
+    fi
+    set -- $r
+    [ $# -ge 11 ] && echo "$9 ${10} ${11}"
+  done
+}
+
+invoer_start() {
+  [ -p $T/invoer ] && return
+  mkfifo $T/invoer
+  exec 3<>$T/invoer
+  for e in ${INVOER_APPARATEN:-/dev/input/event*}; do
+    [ -e "$e" ] || continue
+    invoer_lezer "$e" > $T/invoer &
+    echo $! >> $T/achtergrond
+  done
+}
+
+wacht_op_toets() {
+  invoer_start
+  t=0
+  while [ $t -lt "$1" ]; do
+    if read -t 1 -u 3 typ code waarde; then
+      [ "$typ" = 1 ] && [ "$waarde" = 1 ] && return 0
+    else
+      t=$((t + 1))
+    fi
+  done
+  return 1
+}
+
+touch_optie() {
+  y=$(( $1 * SCHERM_H / ${TOUCH_MAX_Y:-$SCHERM_H} ))
+  n=0
+  for o in $OPTIES; do
+    eval "vak=\$VAK_$n"
+    set -- $vak
+    [ "$y" -ge "$1" ] && [ "$y" -lt "$2" ] && { echo $n; return; }
+    n=$((n + 1))
+  done
+  echo -1
+}
+
+menu_kiezen() {
+  invoer_start
+  set -- $OPTIES
+  N=$#
+  i=0; n=0
+  for o in $OPTIES; do [ "$o" = "$STANDAARD" ] && i=$n; n=$((n + 1)); done
+  toon "menu_$i"
+  over=${TIMEOUT:-8}; aan=1; ty=0
+  while :; do
+    if read -t 1 -u 3 typ code waarde; then
+      aan=0
+      case "$typ:$code:$waarde" in
+        1:114:1|1:114:2) i=$(( (i + 1) % N )); toon "menu_$i" ;;
+        1:115:1|1:115:2) i=$(( (i + N - 1) % N )); toon "menu_$i" ;;
+        1:116:1|1:28:1) break ;;
+        3:54:*|3:1:*) ty=$waarde ;;
+        1:330:0)
+          k=$(touch_optie "$ty")
+          [ "$k" -ge 0 ] && { i=$k; toon "menu_$i"; break; } ;;
+      esac
+    elif [ $aan = 1 ]; then
+      over=$((over - 1))
+      [ $over -le 0 ] && break
+    fi
+  done
+  n=0
+  for o in $OPTIES; do [ $n = $i ] && KEUZE=$o; n=$((n + 1)); done
+}
+
+herstel_shell() {
+  log "herstelmodus: telnet op 10.0.0.1 (alleen via USB)"
+  G=/sys/kernel/config/usb_gadget/ninho
+  mkdir -p /sys/kernel/config 2>/dev/null
+  mount -t configfs none /sys/kernel/config 2>/dev/null
+  if mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ecm.0 2>/dev/null; then
+    echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
+    echo Ninho > $G/strings/0x409/manufacturer; echo "Ninho herstel" > $G/strings/0x409/product
+    echo ecm > $G/configs/c.1/strings/0x409/configuration
+    ln -s $G/functions/ecm.0 $G/configs/c.1/ 2>/dev/null
+    ls /sys/class/udc | head -n 1 > $G/UDC 2>/dev/null
+    for rs in /sys/class/usb_role/*/role; do echo device > "$rs" 2>/dev/null; done
+    sleep 2
+    ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up 2>/dev/null
+    telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
+  fi
+  while :; do sleep 3600; done
+}

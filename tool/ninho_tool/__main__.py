@@ -1,0 +1,303 @@
+import os
+import sys
+
+from . import VERSIE, backup, bouwen, lpmeta, profiel, schijf, ui
+from . import backends as B
+
+WERK = os.path.expanduser(os.environ.get("NINHO_WERK", "~/ninho-werk"))
+
+
+class Staat:
+    backend = None
+    prof = None
+    partities = []
+    backupmap = None
+
+
+S = Staat()
+
+
+def grootte(naam):
+    for p in S.partities:
+        if p.naam == naam:
+            return p.grootte
+    return None
+
+
+def verbinden():
+    opties = []
+    for b in B.alle():
+        ok, tekst = b.beschikbaar()
+        opties.append((b, b.naam, tekst if ok else "niet beschikbaar: " + tekst))
+    b = ui.menu("Hoe wil je het toestel benaderen?", opties)
+    if not b:
+        return
+    ok, tekst = b.beschikbaar()
+    if not ok:
+        ui.fout(tekst)
+        return
+    ui.kop("Verbinden: " + b.naam)
+    for i, r in enumerate(b.uitleg_verbinden, 1):
+        ui.info("%d. %s" % (i, r))
+    try:
+        S.partities = b.partities()
+    except Exception as e:
+        ui.fout(str(e))
+        return
+    S.backend = b
+    S.prof = profiel.herken(b.chip, [p.naam for p in S.partities])
+    ui.ok("%d partities gevonden" % len(S.partities))
+    ui.kader(S.prof.naam, ["chip: " + b.chip, "ramdisk in: %s" % S.prof.ramdisk_partitie,
+                           "userdata: " + ui.mb(grootte("userdata") or 0)] + S.prof.notities)
+
+
+def vereist_toestel():
+    if not S.backend:
+        ui.waarsch("verbind eerst een toestel (menu 1)")
+        return False
+    return True
+
+
+def maak_backup():
+    if not vereist_toestel():
+        return
+    if not S.backend.kan_lezen:
+        ui.fout("deze verbinding kan geen partities uitlezen; bewaar de fabrieksimages van de fabrikant")
+        return
+    map_ = ui.vraag_pad("Map voor de back-up", os.path.join(WERK, "backup"), moet_bestaan=False)
+    met = ui.vraag_ja("Ook userdata (je persoonlijke gegevens) meenemen? Dat kan veel ruimte kosten")
+    try:
+        if backup.maak(S.backend, S.prof, map_, S.partities, met):
+            S.backupmap = map_
+    except Exception as e:
+        ui.fout(str(e))
+
+
+def controleer_backup():
+    map_ = ui.vraag_pad("Map van de back-up", S.backupmap or os.path.join(WERK, "backup"))
+    if map_ and backup.controleer(map_):
+        S.backupmap = map_
+
+
+def vraag_busybox():
+    std = os.path.join(WERK, "busybox-aarch64")
+    ui.info("Nodig: een statische busybox voor ARM64 (bijv. 'busybox-armv8l' van busybox.net).")
+    while True:
+        p = ui.vraag_pad("Pad naar busybox", std if os.path.exists(std) else "")
+        if not p:
+            return None
+        f = bouwen.controleer_busybox(p)
+        if not f:
+            return p
+        ui.fout("deze busybox is niet bruikbaar: " + f)
+
+
+def vendor_kop():
+    pad = os.path.join(S.backupmap or "", "super.img")
+    if not os.path.isfile(pad):
+        raise lpmeta.Fout("super.img niet in de back-up")
+    with open(pad, "rb") as f:
+        delen = lpmeta.lees(f)
+    kop = {"VENDOR_PARTITIE": "super"}
+    naam, (off, lengte) = lpmeta.vind(delen, "vendor")
+    kop["VENDOR_OFF"] = off
+    ui.ok("vendor gevonden in super: %s (%s)" % (naam, ui.mb(lengte)))
+    try:
+        _, (o2, _) = lpmeta.vind(delen, "odm")
+        kop["ODM_OFF"] = o2
+    except lpmeta.Fout:
+        pass
+    return kop
+
+
+def installeren():
+    if not vereist_toestel():
+        return
+    if S.backend.kan_lezen:
+        if not S.backupmap or not backup.controleer(S.backupmap):
+            ui.fout("eerst een gecontroleerde back-up maken (menu 2) of kiezen (menu 3)")
+            return
+    elif not ui.bevestig_typen("Via fastboot kan Ninho geen back-up maken. Heb je de fabrieksimages van "
+                               "je toestel bewaard?", "BEWAARD"):
+        return
+    modus = ui.menu("Wat wil je installeren?", [
+        ("beide", "Opstartmenu: Android (GSI) + Linux", "kies bij het opstarten"),
+        ("linux", "Alleen Linux"),
+        ("android", "Alleen Android (GSI)", "experimenteel buiten de DASH01"),
+    ])
+    if not modus:
+        return
+    os.makedirs(WERK, exist_ok=True)
+    opties = {"beide": ["android", "linux", "herstel"], "linux": ["linux", "herstel"],
+              "android": ["android", "herstel"]}[modus]
+    extra = {}
+    gsi = linux = None
+    try:
+        if "android" in opties:
+            extra.update(vendor_kop() if S.backend.kan_lezen else {})
+            bron = ui.vraag_pad("Pad naar de GSI (.img, ook sparse)")
+            if not bron:
+                return
+            ui.bezig("GSI voorbereiden")
+            gsi = bouwen.bouw_gsi(bron, os.path.join(WERK, "gsi.raw.img"))
+            ui.ok("GSI: " + ui.mb(os.path.getsize(gsi)))
+        if "linux" in opties:
+            bron = ui.vraag_pad("Linux: rootfs-tarball, map of ext4-image (arm64)")
+            if not bron:
+                return
+            extra_mb = int(ui.vraag("Extra vrije ruimte voor Linux in MB", "2048"))
+            ui.bezig("Linux-image bouwen")
+            linux = bouwen.bouw_linux(bron, os.path.join(WERK, "linux.ext4"), extra_mb)
+            ui.ok("Linux: " + ui.mb(os.path.getsize(linux)))
+        bb = vraag_busybox()
+        if not bb:
+            return
+        rdp = S.prof.ramdisk_partitie
+        if S.backend.kan_lezen:
+            boot_bron = os.path.join(S.backupmap, rdp + ".img")
+        else:
+            boot_bron = ui.vraag_pad("Originele %s-image (uit de fabrieksimages)" % rdp)
+        ui.bezig("Ninho-boot-image bouwen")
+        conf = bouwen.bouw_boot(boot_bron, os.path.join(WERK, "ninho-boot.img"), bb, S.prof, opties,
+                                partitie_grootte=grootte(rdp))
+        ui.ok("boot-image klaar (scherm: %s)" % ("ja" if "SCHERM_W" in conf else "geen, alleen knoppen"))
+        ui.bezig("Ninho-schijf bouwen")
+        kop = schijf.bouw(os.path.join(WERK, "ninho-schijf.img"), gsi, linux, extra, grootte("userdata"))
+        ui.ok("schijf: " + ui.mb(os.path.getsize(os.path.join(WERK, "ninho-schijf.img"))))
+    except Exception as e:
+        ui.fout(str(e))
+        return
+    plan = [(rdp, os.path.join(WERK, "ninho-boot.img"), "Ninho-opstartsysteem (originele kernel)"),
+            ("userdata", os.path.join(WERK, "ninho-schijf.img"), "Ninho-schijf: " + ", ".join(
+                o for o in opties if o != "herstel"))]
+    if S.prof.para_bcb and S.backupmap and os.path.isfile(os.path.join(S.backupmap, "para.img")):
+        plan.append(("para", bouwen.bouw_para(os.path.join(S.backupmap, "para.img"), os.path.join(WERK, "para.img")),
+                     "alleen de eerste 2 KB gewist"))
+    ui.kader("Droge proef: dit wordt geschreven", ["%-10s %-8s %s" % (n, ui.mb(os.path.getsize(b)), u)
+                                                   for n, b, u in plan], ui.GL)
+    ui.info("Alle andere partities (modem, IMEI, kalibratie, beveiliging) blijven onaangeroerd.")
+    if S.backend.kan_tijdelijk and ui.vraag_ja("Eerst de boot-image testen zonder te flashen (fastboot boot)?"):
+        ui.info("Zonder Ninho-schijf hoort het toestel gewoon het originele systeem te starten.")
+        if not S.backend.tijdelijk_opstarten(plan[0][1]):
+            ui.fout("testopstart mislukt; er is niets geschreven")
+            return
+        if not ui.vraag_ja("Startte het originele systeem goed? Dan verder met installeren"):
+            return
+    if not ui.bevestig_typen("Dit overschrijft userdata (je gegevens op het toestel) en het opstartsysteem."):
+        ui.info("niets geschreven")
+        return
+    try:
+        if S.backend.schrijf([(n, b) for n, b, _ in plan]):
+            ui.kader("Ninho geïnstalleerd", ["Start het toestel opnieuw op.",
+                                             "Terug naar origineel: menu 6 (Terugzetten)."])
+        else:
+            ui.fout("schrijven mislukt; zet zo nodig terug met menu 6")
+    except B.GeweigerdFout as e:
+        ui.fout(str(e))
+
+
+def images_bouwen():
+    keuze = ui.menu("Images bouwen (zonder toestel)", [
+        ("boot", "Ninho-boot-image", "uit een originele boot/init_boot-image"),
+        ("linux", "Linux-image (ext4)", "uit een rootfs-tarball of map"),
+        ("gsi", "GSI omzetten", "sparse naar raw + controle"),
+    ])
+    os.makedirs(WERK, exist_ok=True)
+    try:
+        if keuze == "boot":
+            bron = ui.vraag_pad("Originele boot- of init_boot-image")
+            profielen = profiel.alle()
+            p = ui.menu("Voor welk toestel?", [(i, x.naam) for i, x in enumerate(profielen)] +
+                        [("auto", "Ander toestel (zonder scherm, alleen knoppen)")])
+            prof = profielen[p] if isinstance(p, int) else profiel.automatisch("onbekend", [])
+            modus = ui.menu("Welke keuzes in het menu?", [("beide", "Android + Linux"), ("linux", "Alleen Linux"),
+                                                         ("android", "Alleen Android")])
+            opties = {"beide": ["android", "linux", "herstel"], "linux": ["linux", "herstel"],
+                      "android": ["android", "herstel"]}[modus]
+            bb = vraag_busybox()
+            if bron and bb:
+                doel = os.path.join(WERK, "ninho-boot.img")
+                bouwen.bouw_boot(bron, doel, bb, prof, opties)
+                ui.ok("klaar: " + doel)
+        elif keuze == "linux":
+            bron = ui.vraag_pad("Rootfs-tarball of map (arm64)")
+            doel = bouwen.bouw_linux(bron, os.path.join(WERK, "linux.ext4"), int(ui.vraag("Extra MB", "2048")))
+            ui.ok("klaar: %s (%s)" % (doel, ui.mb(os.path.getsize(doel))))
+        elif keuze == "gsi":
+            bron = ui.vraag_pad("GSI-image")
+            doel = bouwen.bouw_gsi(bron, os.path.join(WERK, "gsi.raw.img"))
+            ui.ok("klaar: %s (%s)" % (doel, ui.mb(os.path.getsize(doel))))
+    except Exception as e:
+        ui.fout(str(e))
+
+
+def terugzetten():
+    if not vereist_toestel():
+        return
+    if not S.backend.kan_lezen:
+        ui.info("Via fastboot: flash de originele images van de fabrikant (fastboot flash <partitie> <image>).")
+        return
+    map_ = ui.vraag_pad("Map van de back-up", S.backupmap or os.path.join(WERK, "backup"))
+    if not map_:
+        return
+    rdp = S.prof.ramdisk_partitie
+    namen = [n for n in (rdp, "para") if os.path.isfile(os.path.join(map_, n + ".img")) and profiel.mag_schrijven(n)]
+    paren_extra = []
+    if os.path.isfile(os.path.join(map_, "userdata.img")):
+        namen.append("userdata")
+        uitleg = "userdata uit je back-up"
+    else:
+        paren_extra.append(("userdata", bouwen.wis_begin(os.path.join(WERK, "wis-userdata.img"))))
+        uitleg = "begin van userdata gewist; het originele systeem maakt bij de start een lege aan"
+    ui.kader("Terugzetten", ["%s uit je back-up" % n for n in namen if n != "userdata"] + [uitleg], ui.GL)
+    if not ui.bevestig_typen("Het originele opstartsysteem terugzetten?"):
+        return
+    try:
+        if backup.terugzetten(S.backend, map_, namen) and (not paren_extra or S.backend.schrijf(paren_extra)):
+            ui.kader("Teruggezet", ["Start het toestel opnieuw op: het originele systeem start weer."])
+        else:
+            ui.fout("terugzetten mislukt")
+    except Exception as e:
+        ui.fout(str(e))
+
+
+def over():
+    ui.kader("Ninho v" + VERSIE, [
+        "Ninho omzeilt nooit een beveiliging: alleen open servicemodi",
+        "(MediaTek-BROM, Rockchip-MaskROM) of een officieel ontgrendelde",
+        "bootloader (fastboot).",
+        "",
+        "Ninho schrijft alleen naar: boot/init_boot, userdata en para.",
+        "Modem, IMEI, kalibratie en beveiliging blijven onaangeroerd.",
+        "",
+        "Zonder Ninho-schijf op userdata start het toestel gewoon",
+        "het originele systeem.",
+    ], ui.O)
+
+
+def main():
+    ui.banner(VERSIE)
+    acties = [("verbind", "Toestel verbinden en herkennen", verbinden),
+              ("backup", "Back-up maken", maak_backup),
+              ("controleer", "Back-up controleren", controleer_backup),
+              ("installeer", "Installeren: opstartmenu, Linux of Android", installeren),
+              ("bouw", "Images bouwen (zonder toestel)", images_bouwen),
+              ("terug", "Terugzetten naar origineel", terugzetten),
+              ("over", "Over Ninho en veiligheid", over)]
+    while True:
+        status = (S.prof.naam if S.prof else "geen toestel") + (" · back-up ok" if S.backupmap else "")
+        k = ui.menu("Hoofdmenu  " + ui.DIM + "(" + status + ")" + ui.X,
+                    [(a[0], a[1]) for a in acties], terug="Afsluiten")
+        if k is None:
+            print()
+            return 0
+        for a in acties:
+            if a[0] == k:
+                try:
+                    a[2]()
+                except KeyboardInterrupt:
+                    ui.waarsch("afgebroken")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

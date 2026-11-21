@@ -1,0 +1,43 @@
+#!/ninho/busybox sh
+BB=/ninho/busybox
+export PATH=/ninho/bin
+
+$BB mkdir -p /ninho/bin /proc /sys /dev /tmp /mnt
+$BB --install -s /ninho/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs tmpfs /tmp
+mdev -s 2>/dev/null
+[ -c /dev/kmsg ] && exec >/dev/kmsg 2>&1
+
+. /ninho/ninho.conf
+. /ninho/lib.sh
+
+log "Ninho $NINHO_VERSIE start"
+DEV=$(vind_partitie userdata)
+if [ -z "$DEV" ] || ! lees_kop "$DEV"; then
+  log "geen Ninho-schijf op userdata: origineel systeem starten"
+  origineel "$@"
+fi
+
+waakhond
+scherm_aan
+set -- $OPTIES
+KEUZE=$1
+if [ "$#" -le 2 ] && [ -z "$ALTIJD_MENU" ]; then
+  toon "start_$KEUZE"
+  wacht_op_toets 2 && menu_kiezen
+else
+  menu_kiezen
+fi
+log "keuze: $KEUZE"
+
+case "$KEUZE" in
+  linux)
+    if [ -n "$LINUX_OFF" ]; then toon start_linux; . /ninho/linux.sh; fi ;;
+  android)
+    if [ -n "$ANDROID_OFF" ]; then toon start_android; . /ninho/android.sh; fi ;;
+esac
+toon herstel
+herstel_shell
