@@ -173,6 +173,7 @@ menu_kiezen() {
   while :; do
     if read -t 1 -u 3 typ code waarde; then
       aan=0
+      [ "$typ" = 0 ] || log "invoer: type=$typ code=$code waarde=$waarde"
       case "$typ:$code:$waarde" in
         1:114:1|1:114:2|1:108:1|1:108:2) i=$(( (i + 1) % N )); toon "menu_$i" ;;
         1:115:1|1:115:2|1:103:1|1:103:2) i=$(( (i + N - 1) % N )); toon "menu_$i" ;;

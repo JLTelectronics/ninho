@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, menu, herstel, android-kapot, android (standaard: allemaal).
+Scenario's: origineel, linux, menu, herstel, touch, android-kapot, android (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -108,6 +108,41 @@ class Monitor:
         return self._lees()
 
 
+class Qmp:
+    def __init__(self, pad):
+        import json
+        self.json = json
+        for _ in range(100):
+            try:
+                self.s = socket.socket(socket.AF_UNIX)
+                self.s.connect(pad)
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise RuntimeError("QMP niet bereikbaar")
+        self.f = self.s.makefile("rwb")
+        self.f.readline()
+        self.cmd("qmp_capabilities")
+
+    def cmd(self, naam, **args):
+        self.f.write(self.json.dumps({"execute": naam, "arguments": args}).encode() + b"\n")
+        self.f.flush()
+        while True:
+            r = self.json.loads(self.f.readline())
+            if "return" in r or "error" in r:
+                return r
+
+    def tik(self, x, y):
+        """x, y in 0..32767 (QEMU-schaal)."""
+        ev = lambda t, as_, v: {"type": "mtt", "data": {"type": t, "slot": 0, "tracking-id": 1, "axis": as_, "value": v}}
+        self.cmd("input-send-event", events=[ev("begin", "x", x), ev("data", "x", x), ev("data", "y", y),
+                                             {"type": "btn", "data": {"button": "touch", "down": True}}])
+        time.sleep(0.3)
+        self.cmd("input-send-event", events=[ev("end", "x", x), ev("end", "y", y),
+                                             {"type": "btn", "data": {"button": "touch", "down": False}}])
+
+
 def ppm_naar_png(ppm, png):
     with open(ppm, "rb") as f:
         data = f.read()
@@ -128,16 +163,18 @@ class Emulator:
         self.a, self.werk, self.naam = a, werk, naam
         self.log = os.path.join(werk, naam + ".log")
         self.mon = os.path.join(werk, naam + ".mon")
+        self.qmp_pad = os.path.join(werk, naam + ".qmp")
 
     def start(self, initrd, schijf_):
-        for p in (self.log, self.mon):
+        for p in (self.log, self.mon, self.qmp_pad):
             if os.path.exists(p):
                 os.remove(p)
         cmd = [self.a.qemu, "-machine", "virt", "-cpu", "cortex-a57", "-smp", "2", "-m", "1024",
                "-bios", self.a.bios, "-kernel", self.a.kernel, "-initrd", initrd,
                "-append", "console=ttyAMA0 loglevel=7 panic=-1",
                "-drive", "file=%s,if=none,id=d0,format=raw" % schijf_, "-device", "virtio-blk-pci,drive=d0",
-               "-device", "ramfb", "-device", "virtio-keyboard-pci",
+               "-device", "ramfb", "-device", "virtio-keyboard-pci", "-device", "virtio-multitouch-pci",
+               "-qmp", "unix:%s,server,nowait" % self.qmp_pad,
                "-serial", "file:" + self.log, "-monitor", "unix:%s,server,nowait" % self.mon,
                "-display", "none", "-nic", "none", "-no-reboot"]
         self.p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -145,6 +182,7 @@ class Emulator:
             self.m = Monitor(self.mon)
         except RuntimeError:
             raise RuntimeError("QEMU startte niet: " + self.p.stderr.read().decode(errors="replace")[:300])
+        self.q = Qmp(self.qmp_pad)
 
     def tekst(self):
         try:
@@ -189,11 +227,11 @@ class Emulator:
                 self.p.kill()
 
 
-def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=None, timeout=8):
+def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=None, timeout=8, touch_max=None):
     prof = profiel.automatisch("mediatek", [])
     if scherm:
         prof.breedte, prof.hoogte, prof.formaat, prof.rond = scherm[0], scherm[1], "bgra8888", False
-        prof.touch_max_y = scherm[1]
+        prof.touch_max_y = touch_max or scherm[1]
     stock = os.path.join(werk, "stock-boot.img")
     stock_boot(stock, a.module)
     ninho = os.path.join(werk, naam + "-boot.img")
@@ -370,6 +408,30 @@ def scenario_android_container(a, werk, scherm):
     return ok, uit
 
 
+def scenario_touch(a, werk, scherm):
+    from ninho_tool import scherm as sch
+    opties = ["android", "linux", "herstel"]
+    initrd, disk = bouw(a, werk, "touch", opties, gsi=True, linux=True, scherm=scherm, standaard="android",
+                        timeout=60, touch_max=32767)
+    _, vakken = sch.menu(scherm[0], scherm[1], [bouwen.LABELS[o] for o in opties], 0)
+    y0, y1 = vakken[2]
+    e = Emulator(a, werk, "touch")
+    e.start(initrd, disk)
+    try:
+        if not e.wacht("ninho: scherm:", 300):
+            return False, ["menu verscheen niet"]
+        time.sleep(4)
+        e.q.tik(16384, (y0 + y1) // 2 * 32767 // scherm[1])
+        ok = e.wacht("herstelmodus", 120)
+        regels = [r.strip()[-90:] for r in e.tekst().splitlines() if "ninho: invoer" in r or "ninho: keuze" in r]
+        if ok:
+            time.sleep(2)
+            regels.append("scherm: %s" % e.foto("touch-herstel"))
+        return ok, regels[-8:]
+    finally:
+        e.stop()
+
+
 def scenario_android_kapot(a, werk, scherm):
     initrd, disk = bouw(a, werk, "android-kapot", ["android", "herstel"], gsi=True, scherm=scherm)
     e = Emulator(a, werk, "android-kapot")
@@ -392,7 +454,7 @@ def main():
     p.add_argument("--module")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "menu", "herstel", "android-kapot", "android"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "menu", "herstel", "touch", "android-kapot", "android"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -407,6 +469,8 @@ def main():
             ok, info = scenario_menu(a, a.werk, scherm, ["down", "ret"], "NINHO-TEST: ALPINE")
         elif s == "android":
             ok, info = scenario_android_container(a, a.werk, scherm)
+        elif s == "touch":
+            ok, info = scenario_touch(a, a.werk, scherm)
         elif s == "android-kapot":
             ok, info = scenario_android_kapot(a, a.werk, scherm)
         elif s == "herstel":
