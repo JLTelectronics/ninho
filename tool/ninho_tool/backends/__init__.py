@@ -25,6 +25,7 @@ class Backend:
     kan_tijdelijk = False
     vraag_ontgrendeld = None
     uitleg_verbinden = []
+    info = {}
 
     def beschikbaar(self):
         """(ok, tekst)"""

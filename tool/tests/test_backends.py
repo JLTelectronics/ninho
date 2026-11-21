@@ -119,7 +119,11 @@ cmd = sys.argv[1]
 if cmd == "getvar":
     for n, s, g in layout:
         sys.stderr.write("(bootloader) partition-size:%s: 0x%x\n" % (n, g))
-    sys.stderr.write("(bootloader) unlocked: %s\nall: Done!!\n" % os.environ.get("NEP_ONTGRENDELD", "yes"))
+    sys.stderr.write("(bootloader) unlocked: %s\n" % os.environ.get("NEP_ONTGRENDELD", "yes"))
+    if os.environ.get("NEP_PRODUCT"):
+        sys.stderr.write("(bootloader) product: %s\n(bootloader) current-slot: %s\n"
+                         % (os.environ["NEP_PRODUCT"], os.environ.get("NEP_SLOT", "a")))
+    sys.stderr.write("all: Done!!\n")
 elif cmd == "flash":
     naam, pad = sys.argv[2], sys.argv[3]
     n, s, g = next(x for x in layout if x[0] == naam)

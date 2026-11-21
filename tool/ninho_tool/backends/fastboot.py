@@ -13,6 +13,15 @@ def parse_getvar(tekst):
     return [Partitie(n, 0, g) for n, g in sorted(out.items())]
 
 
+def parse_info(tekst):
+    info = {}
+    for sleutel in ("current-slot", "product", "variant", "hw-revision"):
+        m = re.search(r"\(bootloader\)\s*%s:\s*(\S+)" % sleutel, tekst)
+        if m:
+            info[sleutel] = m.group(1).strip().lstrip("_")
+    return info
+
+
 def is_ontgrendeld(tekst):
     m = re.search(r"unlocked:\s*(\w+)", tekst)
     return bool(m) and m.group(1).lower() in ("yes", "true")
@@ -44,6 +53,7 @@ class Fastboot(Backend):
         if not is_ontgrendeld(uit):
             raise RuntimeError("de bootloader is niet ontgrendeld. Ninho omzeilt geen vergrendeling: "
                                "ontgrendel officieel via de fabrikant.")
+        self.info = parse_info(uit)
         return parse_getvar(uit)
 
     def lees(self, paren):

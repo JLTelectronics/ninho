@@ -1,0 +1,16 @@
+{
+  "naam": "Google Pixel (Qualcomm, Pixel 4-5a)",
+  "id": "pixel-qualcomm",
+  "chip": "fastboot",
+  "ramdisk_partitie": "boot",
+  "para_bcb": false,
+  "herkenning": {
+    "producten": ["flame", "coral", "sunfish", "bramble", "redfin", "barbet"]
+  },
+  "notities": [
+    "Officieel ontgrendelen: Ontwikkelaarsopties > OEM-ontgrendeling, dan 'fastboot flashing unlock' (wist alles).",
+    "Testopstarten zonder flashen kan met 'fastboot boot'.",
+    "Pixel 3 en ouder worden niet ondersteund (die starten zonder ramdisk-init).",
+    "Ninho overschrijft userdata. Terug: originele fabrieksimage flashen en daarna 'fastboot -w'."
+  ]
+}

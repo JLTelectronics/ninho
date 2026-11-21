@@ -31,6 +31,25 @@ The interface is in Dutch for now.
 | Fastboot | any device with an officially unlocked bootloader | Android platform-tools; no backup possible, keep the factory images |
 | Samsung | Samsung Galaxy (download mode) | [Heimdall](https://github.com/Benjamin-Dobell/Heimdall); only after official OEM unlocking ("OEM LOCK: OFF"). This trips the Knox fuse for good. No backup possible: keep the original firmware. |
 
+## Google Pixel
+Pixels can be unlocked officially (Developer options > OEM unlocking, then `fastboot flashing unlock`), so they fit
+Ninho well. Use the **fastboot** backend; the tool recognises the model by its codename and writes to the
+**active slot** (a or b).
+
+| Pixel | Chip | Ramdisk in | Notes |
+|---|---|---|---|
+| 6, 6 Pro, 6a | Tensor G1 | `boot` | storage and display drivers are modules; Ninho loads them |
+| 7, 7 Pro, 7a, Fold, Tablet | Tensor G2 | `init_boot` | no test boot (`fastboot boot` needs a full boot image) |
+| 8, 8 Pro, 8a | Tensor G3 | `init_boot` | |
+| 9, 9 Pro, 9 Pro XL, 9 Pro Fold, 9a | Tensor G4 | `init_boot` | |
+| 4, 4a, 4a 5G, 5, 5a | Qualcomm | `boot` | test boot possible |
+| 3 and older | Qualcomm | — | not supported (no ramdisk `init` in a normal boot) |
+
+Pixel 10 and other unknown models get an automatic profile. On Tensor Pixels the screen probably does not
+work yet this early in the boot, so the menu is used blind with volume and power; if it does show, make a
+profile with *Profiel maken uit een Ninho-log*. Ninho overwrites `userdata`; to go back, flash the original
+factory image and run `fastboot -w`.
+
 ## What gets written
 Only `boot`/`init_boot` (the boot system, original kernel kept), `userdata` (the Ninho disk) and, on profiles
 that need it, the first 2 KB of `para`. Every other partition is refused by the tool — modem, IMEI,

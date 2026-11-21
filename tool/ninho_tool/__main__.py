@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 
 from . import VERSIE, backup, bouwen, lpmeta, profiel, schijf, ui
@@ -48,9 +49,10 @@ def verbinden():
         ui.fout(str(e))
         return
     S.backend = b
-    S.prof = profiel.herken(b.chip, [p.naam for p in S.partities])
+    S.prof = profiel.herken(b.chip, [p.naam for p in S.partities], b.info)
     ui.ok("%d partities gevonden" % len(S.partities))
-    ui.kader(S.prof.naam, ["chip: " + b.chip, "ramdisk in: %s" % S.prof.ramdisk_partitie,
+    ui.kader(S.prof.naam, ["chip: " + b.chip, "ramdisk in: %s" % S.prof.ramdisk_partitie] +
+             (["actieve slot: " + b.info["current-slot"]] if b.info.get("current-slot") else []) + [
                            "userdata: " + ui.mb(grootte("userdata") or 0)] + S.prof.notities)
 
 
@@ -192,7 +194,8 @@ def installeren():
     ui.kader("Droge proef: dit wordt geschreven", ["%-10s %-8s %s" % (n, ui.mb(os.path.getsize(b)), u)
                                                    for n, b, u in plan], ui.GL)
     ui.info("Alle andere partities (modem, IMEI, kalibratie, beveiliging) blijven onaangeroerd.")
-    if S.backend.kan_tijdelijk and ui.vraag_ja("Eerst de boot-image testen zonder te flashen (fastboot boot)?"):
+    kan_testen = S.backend.kan_tijdelijk and re.match(r"boot(_[ab])?$", rdp.lower())
+    if kan_testen and ui.vraag_ja("Eerst de boot-image testen zonder te flashen (fastboot boot)?"):
         ui.info("Zonder Ninho-schijf hoort het toestel gewoon het originele systeem te starten.")
         if not S.backend.tijdelijk_opstarten(plan[0][1]):
             ui.fout("testopstart mislukt; er is niets geschreven")

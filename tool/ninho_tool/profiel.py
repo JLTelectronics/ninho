@@ -53,21 +53,44 @@ def alle():
     return out
 
 
-def herken(chip, partitienamen):
-    """Kies een bekend profiel als de partities kloppen, anders een automatisch profiel."""
+def herken(chip, partitienamen, info=None):
+    """Kies een bekend profiel (op product of partities), anders een automatisch profiel.
+    De ramdisk-partitie wordt daarna op de actieve slot gezet."""
+    info = info or {}
     namen = set(partitienamen)
+    gekozen = None
     for p in alle():
         h = p.herkenning
-        if p.chip == chip and set(h.get("partities", [])) <= namen and h.get("partities"):
-            return p
-    return automatisch(chip, partitienamen)
+        if p.chip != chip:
+            continue
+        if info.get("product") and info["product"] in h.get("producten", []):
+            gekozen = p
+            break
+        if h.get("partities") and set(h["partities"]) <= namen:
+            gekozen = p
+            break
+    if gekozen is None:
+        return automatisch(chip, partitienamen, info.get("current-slot"))
+    gekozen.ramdisk_partitie = kies_ramdisk(partitienamen, gekozen.ramdisk_partitie, info.get("current-slot"))
+    if info.get("product"):
+        gekozen.naam = "%s (%s)" % (gekozen.naam, info["product"])
+    return gekozen
 
 
-def automatisch(chip, partitienamen):
+def kies_ramdisk(partitienamen, voorkeur=None, slot=None):
+    """Welke partitie de eerste ramdisk bevat, op de actieve slot (a/b) als die bekend is."""
     namen = {n.lower(): n for n in partitienamen}
-    ramdisk = next((namen[n] for n in ("init_boot_a", "init_boot", "boot_a", "boot") if n in namen), None)
+    basis = [re.sub(r"_[ab]$", "", voorkeur.lower())] if voorkeur else ["init_boot", "boot"]
+    for b in basis:
+        for kandidaat in ([b + "_" + slot] if slot else []) + [b + "_a", b]:
+            if kandidaat in namen:
+                return namen[kandidaat]
+    return voorkeur
+
+
+def automatisch(chip, partitienamen, slot=None):
     return Profiel({"naam": "onbekend %s-toestel" % chip, "id": "auto", "chip": chip,
-                    "ramdisk_partitie": ramdisk, "para_bcb": False,
+                    "ramdisk_partitie": kies_ramdisk(partitienamen, None, slot), "para_bcb": False,
                     "notities": ["Automatisch profiel: niet getest op dit toestel."]})
 
 

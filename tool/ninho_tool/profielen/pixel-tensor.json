@@ -1,0 +1,18 @@
+{
+  "naam": "Google Pixel (Tensor G1-G4)",
+  "id": "pixel-tensor",
+  "chip": "fastboot",
+  "ramdisk_partitie": null,
+  "para_bcb": false,
+  "herkenning": {
+    "producten": ["oriole", "raven", "bluejay", "panther", "cheetah", "lynx", "felix", "tangorpro",
+                  "shiba", "husky", "akita", "tokay", "caiman", "komodo", "comet", "tegu"]
+  },
+  "notities": [
+    "Officieel ontgrendelen: Ontwikkelaarsopties > OEM-ontgrendeling, dan 'fastboot flashing unlock' (wist alles).",
+    "Ontgrendeld toont de Pixel bij elke start een waarschuwing (oranje status); dat is normaal.",
+    "Pixel 7 en nieuwer: ramdisk in init_boot; testopstarten met 'fastboot boot' kan dan niet.",
+    "Menu waarschijnlijk zonder beeld (scherm start later); kies met volume en power.",
+    "Ninho overschrijft userdata. Terug: originele fabrieksimage flashen en daarna 'fastboot -w'."
+  ]
+}

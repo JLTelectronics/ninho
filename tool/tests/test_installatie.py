@@ -216,6 +216,18 @@ class SamsungInstallatie(unittest.TestCase):
         hoofd.WERK = os.path.join(self.t, "werk")
         hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
 
+    @staticmethod
+    def maak_tar(t):
+        tpad = os.path.join(t, "rootfs.tar")
+        with tarfile.open(tpad, "w") as tar:
+            d = tarfile.TarInfo("sbin")
+            d.type, d.mode = tarfile.DIRTYPE, 0o755
+            tar.addfile(d)
+            i = tarfile.TarInfo("sbin/init")
+            i.size, i.mode = 10, 0o755
+            tar.addfile(i, io.BytesIO(b"#!/bin/sh\n"))
+        return tpad
+
     def tearDown(self):
         os.environ.clear()
         os.environ.update(self.oud)
@@ -246,6 +258,80 @@ class SamsungInstallatie(unittest.TestCase):
         kop = schijf.lees_kop(self.stuk(10 * MB, 4096))
         self.assertIn("LINUX_OFF", kop)
         self.assertNotIn("ANDROID_OFF", kop)
+
+
+class PixelInstallatie(unittest.TestCase):
+    """Pixel 7 (Tensor) op slot b via fastboot: init_boot_b, originele image uit een fabrieks-zip."""
+
+    def setUp(self):
+        import zipfile
+        from test_backends import NEP_FB, schrijf_script
+        self.t = tempfile.mkdtemp(prefix="ninho-pixel-")
+        self.schijf = os.path.join(self.t, "schijf.img")
+        self.layout = [("init_boot_a", MB, 8 * MB), ("init_boot_b", 9 * MB, 8 * MB), ("boot_a", 17 * MB, MB),
+                       ("boot_b", 18 * MB, MB), ("userdata", 20 * MB, 600 * MB)]
+        self.stock = boot_v2(b"", ramdisk(b"#!pixel-init"), b"")
+        with open(self.schijf, "wb") as f:
+            f.truncate(700 * MB)
+            for start in (MB, 9 * MB):
+                f.seek(start)
+                f.write(self.stock)
+        self.zip = os.path.join(self.t, "panther-factory.zip")
+        binnen = io.BytesIO()
+        with zipfile.ZipFile(binnen, "w") as z:
+            z.writestr("init_boot.img", self.stock)
+        with zipfile.ZipFile(self.zip, "w") as z:
+            z.writestr("panther-1/image-panther-1.zip", binnen.getvalue())
+        bindir = os.path.join(self.t, "bin")
+        os.makedirs(bindir)
+        schrijf_script(os.path.join(bindir, "fastboot"), NEP_FB)
+        self.oud = dict(os.environ)
+        os.environ["PATH"] = bindir + os.pathsep + "/usr/sbin:/sbin:/usr/bin:/bin"
+        os.environ.update({"NEP_SCHIJF": self.schijf, "NEP_PRODUCT": "panther", "NEP_SLOT": "b",
+                           "NEP_LAYOUT": ";".join("%s,%d,%d" % p for p in self.layout)})
+        os.environ.pop("MTKCLIENT", None)
+        nep_busybox(os.path.join(self.t, "bb"))
+        self.tar = SamsungInstallatie.maak_tar(self.t)
+        hoofd.WERK = os.path.join(self.t, "werk")
+        hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.oud)
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def sessie(self, invoer, functie):
+        return Installatie.sessie(self, invoer, functie)
+
+    def stuk(self, start, lengte):
+        with open(self.schijf, "rb") as f:
+            f.seek(start)
+            return f.read(lengte)
+
+    def test_pixel_slot_b(self):
+        keuze = str([b.chip for b in backends.alle()].index("fastboot") + 1)
+        uit = self.sessie([keuze], hoofd.verbinden)
+        self.assertIn("Google Pixel (Tensor", uit)
+        self.assertIn("ramdisk in: init_boot_b", uit)
+        self.assertIn("actieve slot: b", uit)
+        uit = self.sessie(["BEWAARD", "2", self.tar, "64", "n", os.path.join(self.t, "bb"), self.zip, "JA"],
+                          hoofd.installeren)
+        self.assertIn("Ninho geïnstalleerd", uit, uit)
+        self.assertNotIn("fastboot boot", uit)
+        self.assertEqual(self.stuk(MB, len(self.stock)), self.stock, "slot a is aangeraakt")
+        bi = bootimg.BootImage(self.stuk(9 * MB, 8 * MB))
+        entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        self.assertEqual(entries["init.stock"].data, b"#!pixel-init")
+        self.assertIn("LINUX_OFF", schijf.lees_kop(self.stuk(20 * MB, 4096)))
+
+    def test_qualcomm_pixel(self):
+        os.environ.update({"NEP_PRODUCT": "redfin", "NEP_SLOT": "a",
+                           "NEP_LAYOUT": "boot_a,%d,%d;boot_b,%d,%d;userdata,%d,%d" % (
+                               MB, 8 * MB, 9 * MB, 8 * MB, 20 * MB, 600 * MB)})
+        keuze = str([b.chip for b in backends.alle()].index("fastboot") + 1)
+        uit = self.sessie([keuze], hoofd.verbinden)
+        self.assertIn("Qualcomm", uit)
+        self.assertIn("ramdisk in: boot_a", uit)
 
 
 if __name__ == "__main__":
