@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, emmc, menu, herstel, touch, android-kapot, android, tool, tool-mtk (standaard: allemaal).
+Scenario's: origineel, linux, linux-echt, emmc, menu, herstel, touch, android-kapot, android, tool, tool-mtk (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -535,7 +535,7 @@ def scenario_tool(a, werk, scherm):
     hoofd.WERK = os.path.join(werk, "toolwerk")
     hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
     keuze = str([b.chip for b in backends.alle()].index("fastboot") + 1)
-    invoer = iter([keuze, "BEWAARD", "2", tar, "64", "n", a.busybox, fabriek, "JA"])
+    invoer = iter([keuze, "BEWAARD", "2", "n", a.busybox, tar, "64", fabriek, "JA"])
     orig = builtins.input
     builtins.input = lambda _="": next(invoer)
     try:
@@ -662,7 +662,7 @@ def scenario_tool_mtk(a, werk, scherm):
     os.environ.clear()
     os.environ.update(oud)
     bmap = os.path.join(werk, "mtk-backup")
-    tekst = sessie([keuze, bmap, "n", "2", tar, "64", "n", a.busybox, "JA"],
+    tekst = sessie([keuze, bmap, "n", "2", "n", a.busybox, tar, "64", "JA"],
                    hoofd.verbinden, hoofd.maak_backup, hoofd.installeren)
     regels = ["profiel: " + ("DASH01" if "DASH01" in tekst else "NIET herkend"),
               "back-up: " + ("gecontroleerd" if "back-up gecontroleerd" in tekst else "MISLUKT")]
@@ -701,6 +701,35 @@ def scenario_tool_mtk(a, werk, scherm):
     return ok and uniek_ok and para_ok and terug_ok and origineel and "DASH01" in regels[0], regels
 
 
+def scenario_linux_echt(a, werk, scherm):
+    """Onaangepaste Alpine met zijn eigen busybox-init; de tool voegt de USB-shell toe."""
+    prof = profiel.automatisch("mediatek", [])
+    stock = os.path.join(werk, "stock-boot.img")
+    stock_boot(stock, a.module, a.busybox)
+    ninho = os.path.join(werk, "echt-boot.img")
+    bouwen.bouw_boot(stock, ninho, a.busybox, prof, ["linux", "herstel"])
+    initrd = os.path.join(werk, "echt.initrd")
+    with open(ninho, "rb") as f:
+        open(initrd, "wb").write(bootimg.BootImage(f.read()).ramdisk)
+    disk = os.path.join(werk, "echt-schijf.img")
+    offs = gpt_schijf(disk, [("boot_a", 16), ("userdata", 1400)])
+    meldingen = []
+    linux = bouwen.bouw_linux(a.alpine, os.path.join(werk, "alpine-echt.ext4"), 16, a.busybox, meldingen)
+    nd = os.path.join(werk, "echt-ninho.img")
+    schijf.bouw(nd, None, linux, {}, userdata_grootte=1400 * MB)
+    schrijf_op(disk, offs["userdata"], nd)
+    e = Emulator(a, werk, "linux-echt")
+    e.start(initrd, disk)
+    try:
+        ok = e.wacht("ninho-linux: usb-shell gestart", 300)
+        t = e.tekst()
+        regels = meldingen + [r.strip()[-100:] for r in t.splitlines()
+                              if "ninho: usb" in r or "ninho-linux" in r or "linux: start" in r]
+        return ok, regels
+    finally:
+        e.stop()
+
+
 def scenario_android_kapot(a, werk, scherm):
     initrd, disk = bouw(a, werk, "android-kapot", ["android", "herstel"], gsi=True, scherm=scherm)
     e = Emulator(a, werk, "android-kapot")
@@ -723,7 +752,7 @@ def main():
     p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool", "tool-mtk"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool", "tool-mtk"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -738,6 +767,8 @@ def main():
             ok, info = scenario_menu(a, a.werk, scherm, ["down", "ret"], "NINHO-TEST: ALPINE")
         elif s == "android":
             ok, info = scenario_android_container(a, a.werk, scherm)
+        elif s == "linux-echt":
+            ok, info = scenario_linux_echt(a, a.werk, scherm)
         elif s == "tool-mtk":
             ok, info = scenario_tool_mtk(a, a.werk, scherm)
         elif s == "tool":

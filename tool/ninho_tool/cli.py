@@ -36,6 +36,7 @@ def main(argv):
     l.add_argument("--bron", required=True)
     l.add_argument("--uit", required=True)
     l.add_argument("--extra-mb", type=int, default=2048)
+    l.add_argument("--busybox", help="statische ARM64-busybox: voegt een USB-shell op 10.0.0.1 toe")
 
     g = sub.add_parser("gsi", help="GSI omzetten (sparse naar raw) en controleren")
     g.add_argument("--bron", required=True)
@@ -64,7 +65,10 @@ def main(argv):
                                     a.partitie_mb * MB if a.partitie_mb else None)
             print("klaar: %s (%s, scherm: %s)" % (a.uit, conf["OPTIES"], "ja" if "SCHERM_W" in conf else "nee"))
         elif a.cmd == "bouw-linux":
-            print("klaar: " + bouwen.bouw_linux(a.bron, a.uit, a.extra_mb))
+            meldingen = []
+            print("klaar: " + bouwen.bouw_linux(a.bron, a.uit, a.extra_mb, a.busybox, meldingen))
+            for m in meldingen:
+                print("- " + m)
         elif a.cmd == "gsi":
             print("klaar: " + bouwen.bouw_gsi(a.bron, a.uit))
         elif a.cmd == "schijf":

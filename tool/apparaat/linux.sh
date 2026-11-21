@@ -18,6 +18,7 @@ if [ -z "$START" ]; then
   umount /mnt/root; losetup -d "$L"
   return 1
 fi
+[ -n "$GEEN_USB" ] || usb_netwerk "Ninho Linux"
 for d in dev proc sys run tmp; do mkdir -p "/mnt/root/$d" 2>/dev/null; done
 mount --move /dev /mnt/root/dev
 mount --move /sys /mnt/root/sys

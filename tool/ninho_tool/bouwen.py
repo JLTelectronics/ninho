@@ -55,13 +55,113 @@ def _inhoud_grootte(bron):
         return sum(m.size for m in t.getmembers())
 
 
-def bouw_linux(bron, doel, extra_mb=1024):
-    """bron: rootfs-tarball, map of al een ext4-image."""
+USB_SHELL = b"""#!/usr/local/ninho/busybox sh
+B=/usr/local/ninho/busybox
+echo "ninho-linux: usb-shell gestart" > /dev/kmsg 2>/dev/null
+n=0
+while ! $B ifconfig usb0 >/dev/null 2>&1; do
+  n=$((n + 1))
+  [ $n -gt 30 ] && { echo "ninho-linux: geen usb0" > /dev/kmsg 2>/dev/null; exec $B sleep 3600; }
+  $B sleep 1
+done
+$B ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up
+exec $B telnetd -F -b 10.0.0.1 -l /bin/sh
+"""
+
+SYSTEMD_UNIT = b"""[Unit]
+Description=Ninho USB-shell op 10.0.0.1 (alleen via USB)
+After=local-fs.target
+
+[Service]
+ExecStart=/usr/local/ninho/usb-shell.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+INITTAB_REGEL = b"::respawn:/usr/local/ninho/usb-shell.sh\n"
+
+
+def _met_usb_hulp(bron, doel, busybox):
+    """Kopie van de rootfs (tarball of map) als tar, met Ninho's USB-shell erbij. Geeft een tekst over het resultaat."""
+    import io
+    import time
+    with open(busybox, "rb") as f:
+        bb = f.read()
+    namen, inittab, systemd = set(), None, False
+    if os.path.isdir(bron):
+        bron_tar = doel + ".bron.tar"
+        with tarfile.open(bron_tar, "w") as t:
+            t.add(bron, arcname=".")
+        bron = bron_tar
+    with tarfile.open(bron) as i, tarfile.open(doel, "w") as o:
+        for m in i:
+            naam = m.name.lstrip("./") or "."
+            namen.add(naam)
+            if naam in ("lib/systemd/systemd", "usr/lib/systemd/systemd"):
+                systemd = True
+            if naam == "etc/inittab" and m.isfile():
+                inittab = i.extractfile(m).read()
+                continue
+            o.addfile(m, i.extractfile(m) if m.isfile() else None)
+        nu = int(time.time())
+
+        def voeg(naam, data=None, mode=0o755, link=None):
+            for d in [os.path.dirname(naam)]:
+                deel = ""
+                for stuk in d.split("/"):
+                    deel = (deel + "/" + stuk).lstrip("/")
+                    if deel and deel not in namen:
+                        ti = tarfile.TarInfo(deel)
+                        ti.type, ti.mode, ti.mtime = tarfile.DIRTYPE, 0o755, nu
+                        o.addfile(ti)
+                        namen.add(deel)
+            ti = tarfile.TarInfo(naam)
+            ti.mtime = nu
+            if link:
+                ti.type, ti.linkname = tarfile.SYMTYPE, link
+                o.addfile(ti)
+            else:
+                ti.size, ti.mode = len(data), mode
+                o.addfile(ti, io.BytesIO(data))
+            namen.add(naam)
+
+        voeg("usr/local/ninho/busybox", bb)
+        voeg("usr/local/ninho/usb-shell.sh", USB_SHELL)
+        uitleg = []
+        if inittab is not None or (not systemd and "sbin/init" in namen):
+            voeg("etc/inittab", (inittab or b"::sysinit:/bin/mount -a\n") + b"\n" + INITTAB_REGEL, 0o644)
+            uitleg.append("busybox-init (inittab)")
+        if systemd:
+            voeg("etc/systemd/system/ninho-usb.service", SYSTEMD_UNIT, 0o644)
+            voeg("etc/systemd/system/multi-user.target.wants/ninho-usb.service",
+                 link="/etc/systemd/system/ninho-usb.service")
+            uitleg.append("systemd")
+    if bron.endswith(".bron.tar"):
+        os.remove(bron)
+    return ("USB-shell op 10.0.0.1 toegevoegd (%s)" % ", ".join(uitleg)) if uitleg else \
+        "USB-shell toegevoegd, maar geen busybox-init of systemd gevonden: start hem zelf"
+
+
+def bouw_linux(bron, doel, extra_mb=1024, busybox=None, meldingen=None):
+    """bron: rootfs-tarball, map of al een ext4-image. Met busybox komt er een USB-shell op 10.0.0.1 bij."""
+    meldingen = meldingen if meldingen is not None else []
     with open(bron, "rb") as f:
         f.seek(1080)
         if f.read(2) == b"\x53\xef":
             shutil.copyfile(bron, doel)
+            if busybox:
+                meldingen.append("kant-en-klaar ext4-image: geen USB-shell toegevoegd")
             return doel
+    if busybox:
+        tijdelijk = doel + ".rootfs.tar"
+        meldingen.append(_met_usb_hulp(bron, tijdelijk, busybox))
+        try:
+            return bouw_linux(tijdelijk, doel, extra_mb)
+        finally:
+            os.remove(tijdelijk)
     mke2fs = vind_mke2fs()
     if not mke2fs:
         raise RuntimeError("mke2fs niet gevonden (brew install e2fsprogs / apt install e2fsprogs)")

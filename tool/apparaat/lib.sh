@@ -229,21 +229,26 @@ menu_kiezen() {
   for o in $OPTIES; do [ $n = $i ] && KEUZE=$o; n=$((n + 1)); done
 }
 
-herstel_shell() {
-  log "herstelmodus: telnet op 10.0.0.1 (alleen via USB)"
+usb_netwerk() {
   G=/sys/kernel/config/usb_gadget/ninho
   mkdir -p /sys/kernel/config 2>/dev/null
   mount -t configfs none /sys/kernel/config 2>/dev/null
-  if mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ecm.0 2>/dev/null; then
-    echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
-    echo Ninho > $G/strings/0x409/manufacturer; echo "Ninho herstel" > $G/strings/0x409/product
-    echo ecm > $G/configs/c.1/strings/0x409/configuration
-    ln -s $G/functions/ecm.0 $G/configs/c.1/ 2>/dev/null
-    ls /sys/class/udc | head -n 1 > $G/UDC 2>/dev/null
-    for rs in /sys/class/usb_role/*/role; do echo device > "$rs" 2>/dev/null; done
-    sleep 2
-    ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up 2>/dev/null
-    telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
-  fi
+  [ -d /sys/kernel/config/usb_gadget ] || { log "usb: geen USB-gadgetondersteuning"; return 1; }
+  [ -n "$(ls /sys/class/udc 2>/dev/null)" ] || { log "usb: geen USB-poort in apparaatmodus (UDC)"; return 1; }
+  mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ecm.0 2>/dev/null || return 1
+  echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
+  echo Ninho > $G/strings/0x409/manufacturer; echo "$1" > $G/strings/0x409/product
+  echo ecm > $G/configs/c.1/strings/0x409/configuration
+  ln -s $G/functions/ecm.0 $G/configs/c.1/ 2>/dev/null
+  ls /sys/class/udc | head -n 1 > $G/UDC 2>/dev/null
+  for rs in /sys/class/usb_role/*/role; do echo device > "$rs" 2>/dev/null; done
+  sleep 2
+  ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up 2>/dev/null
+  log "usb: netwerk klaar op 10.0.0.1 ($1)"
+}
+
+herstel_shell() {
+  log "herstelmodus: telnet op 10.0.0.1 (alleen via USB)"
+  usb_netwerk "Ninho herstel" && telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
   while :; do sleep 3600; done
 }

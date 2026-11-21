@@ -306,6 +306,40 @@ class Test(unittest.TestCase):
         uit = subprocess.run(["debugfs", "-R", "stat /sbin/init", img], capture_output=True, text=True).stdout
         self.assertIn("User:     0", uit)
 
+    @unittest.skipUnless(bouwen.vind_mke2fs() and shutil.which("debugfs"), "mke2fs/debugfs nodig")
+    def test_linux_met_usb_shell(self):
+        nep_busybox(self.p("bb"))
+        for soort in ("busybox-init", "systemd"):
+            tpad = self.p(soort + ".tar")
+            with tarfile.open(tpad, "w") as t:
+                for d in ("etc", "sbin", "lib", "lib/systemd"):
+                    info = tarfile.TarInfo(d)
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
+                    t.addfile(info)
+                bestanden = [("etc/inittab", b"::sysinit:/sbin/openrc\n")] if soort == "busybox-init" else \
+                    [("lib/systemd/systemd", b"x")]
+                for naam, data in bestanden:
+                    info = tarfile.TarInfo(naam)
+                    info.size = len(data)
+                    t.addfile(info, io.BytesIO(data))
+            meldingen = []
+            img = bouwen.bouw_linux(tpad, self.p(soort + ".ext4"), extra_mb=8, busybox=self.p("bb"), meldingen=meldingen)
+            ls = lambda pad: subprocess.run(["debugfs", "-R", "cat " + pad, img], capture_output=True).stdout
+            self.assertTrue(ls("/usr/local/ninho/usb-shell.sh").startswith(b"#!/usr/local/ninho/busybox sh"))
+            self.assertTrue(ls("/usr/local/ninho/busybox").startswith(b"\x7fELF"))
+            if soort == "busybox-init":
+                tab = ls("/etc/inittab")
+                self.assertIn(b"::sysinit:/sbin/openrc", tab)
+                self.assertIn(b"::respawn:/usr/local/ninho/usb-shell.sh", tab)
+                self.assertIn("busybox-init", meldingen[0])
+            else:
+                self.assertIn(b"ExecStart=/usr/local/ninho/usb-shell.sh", ls("/etc/systemd/system/ninho-usb.service"))
+                uit = subprocess.run(["debugfs", "-R", "stat /etc/systemd/system/multi-user.target.wants/ninho-usb.service",
+                                      img], capture_output=True, text=True).stdout
+                self.assertIn("symlink", uit.lower())
+                self.assertIn("systemd", meldingen[0])
+        self.assertEqual([f for f in os.listdir(self.t) if f.endswith(".rootfs.tar")], [])
+
     @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
     def test_apparaat_leest_kop(self):
         schijf.bouw(self.p("d"), None, None, {"LINUX_OFF": 1048576, "RARE": "x;rm -rf /"})

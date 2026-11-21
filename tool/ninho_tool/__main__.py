@@ -139,17 +139,20 @@ def installeren():
             ui.bezig("GSI voorbereiden")
             gsi = bouwen.bouw_gsi(bron, os.path.join(WERK, "gsi.raw.img"))
             ui.ok("GSI: " + ui.mb(os.path.getsize(gsi)))
+        bb = vraag_busybox()
+        if not bb:
+            return
         if "linux" in opties:
             bron = ui.vraag_pad("Linux: rootfs-tarball, map of ext4-image (arm64)")
             if not bron:
                 return
             extra_mb = int(ui.vraag("Extra vrije ruimte voor Linux in MB", "2048"))
             ui.bezig("Linux-image bouwen")
-            linux = bouwen.bouw_linux(bron, os.path.join(WERK, "linux.ext4"), extra_mb)
+            meldingen = []
+            linux = bouwen.bouw_linux(bron, os.path.join(WERK, "linux.ext4"), extra_mb, bb, meldingen)
             ui.ok("Linux: " + ui.mb(os.path.getsize(linux)))
-        bb = vraag_busybox()
-        if not bb:
-            return
+            for m in meldingen:
+                ui.info(m)
         rdp = S.prof.ramdisk_partitie
         if S.backend.kan_lezen:
             boot_bron = os.path.join(S.backupmap, rdp + ".img")

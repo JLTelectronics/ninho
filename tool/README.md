@@ -12,7 +12,7 @@ unlocked officially (fastboot, Samsung download mode).
 ./ninho
 ```
 
-The interface is in Dutch for now.
+The interface is in Dutch for now. First real test on the DASH01: see [AAN-DE-SLAG.md](AAN-DE-SLAG.md) (Dutch).
 
 ## Command line
 Without arguments `./ninho` starts the menu. With arguments it builds files for scripts (it never writes to a
@@ -73,7 +73,9 @@ calibration and security partitions are never touched.
   on its own never breaks a working device.
 - The **Ninho disk** at the start of `userdata`: a 4 KiB header (`NINHO1`, offsets), the GSI, the Linux
   image and space for Android's `/data`.
-- **Linux**: the ext4 image is mounted via a loop device and started with `switch_root`.
+- **Linux**: the ext4 image is mounted via a loop device and started with `switch_root`. When the tool builds the
+  image from a rootfs it adds a small USB shell (busybox init or systemd): log in with `telnet 10.0.0.1` over the
+  USB cable, so a device without keyboard or console is still reachable.
 - **Android (GSI)**: the GSI runs in a container with the device's own vendor partition from `super`
   (the approach proven on the DASH01). Outside the DASH01 this is experimental.
 - **Menu**: drawn on the computer for the device's screen and written to the framebuffer; volume keys,
@@ -107,6 +109,7 @@ python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, b
 |---|---|
 | `origineel` | Without a Ninho disk the original system starts. |
 | `linux` | Alpine Linux starts as PID 1 from the ext4 image on the Ninho disk (`switch_root`). |
+| `linux-echt` | An unmodified Alpine with its own busybox init starts the USB shell that the tool added. |
 | `emmc` | Like a GKI phone: the storage driver (SD/eMMC) is a module in the ramdisk; Ninho loads it, finds `userdata` on `mmcblk0` and starts Linux. |
 | `menu` | The menu appears on screen; arrow/volume keys move, Enter/power selects. |
 | `herstel` | Choosing recovery shows the recovery screen and starts the USB shell. |
