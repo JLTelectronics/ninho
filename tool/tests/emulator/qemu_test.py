@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, linux-echt, emmc, menu, herstel, touch, android-kapot, android, tool, tool-mtk (standaard: allemaal).
+Scenario's: origineel, linux, linux-echt, emmc, menu, herstel, touch, android-kapot, android, tool, tool-mtk, tool-blok (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -737,6 +737,60 @@ def scenario_linux_echt(a, werk, scherm):
         e.stop()
 
 
+def scenario_tool_blok(a, werk, scherm):
+    """Blokapparaat-backend (zoals een SD-kaart of rpiboot): de tool maakt een back-up, installeert Linux
+    rechtstreeks op de schijf, en de emulator start ervan."""
+    import builtins
+    from contextlib import redirect_stdout
+    import ninho_tool.__main__ as hoofd
+    from ninho_tool import backends
+    disk = os.path.join(werk, "blok-schijf.img")
+    offs = gpt_schijf(disk, [("boot_a", 16), ("nvdata", 1), ("userdata", 1400)])
+    stock = os.path.join(werk, "stock-boot.img")
+    stock_boot(stock, a.module, a.busybox)
+    schrijf_op(disk, offs["boot_a"], stock)
+    with open(disk, "r+b") as f:
+        f.seek(offs["nvdata"])
+        nv = os.urandom(MB)
+        f.write(nv)
+    tar = os.path.join(werk, "alpine-test.tar")
+    if not os.path.exists(tar):
+        alpine_tar(a.alpine, tar)
+    hoofd.WERK = os.path.join(werk, "blokwerk")
+    hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
+    keuze = str([b.chip for b in backends.alle()].index("blok") + 1)
+    invoer = iter([keuze, disk, os.path.join(werk, "blok-backup"), "n", "2", "n", a.busybox, tar, "64", "JA"])
+    orig = builtins.input
+    builtins.input = lambda _="": next(invoer)
+    try:
+        with redirect_stdout(io.StringIO()) as uit:
+            hoofd.verbinden()
+            hoofd.maak_backup()
+            hoofd.installeren()
+    finally:
+        builtins.input = orig
+    tekst = uit.getvalue()
+    if "Ninho geïnstalleerd" not in tekst:
+        return False, tekst.strip().splitlines()[-6:]
+    with open(disk, "rb") as f:
+        f.seek(offs["nvdata"])
+        nv_ok = f.read(MB) == nv
+        f.seek(offs["boot_a"])
+        bi = bootimg.BootImage(f.read(16 * MB))
+    initrd = os.path.join(werk, "blok.initrd")
+    with open(initrd, "wb") as f:
+        f.write(bi.ramdisk)
+    e = Emulator(a, werk, "tool-blok")
+    e.start(initrd, disk)
+    try:
+        ok = e.wacht("NINHO-TEST: ALPINE", 300) and nv_ok
+        return ok, ["back-up: %s" % ("gecontroleerd" if "back-up gecontroleerd" in tekst else "MISLUKT"),
+                    "nvdata ongewijzigd: %s" % nv_ok] + [r.strip()[-90:] for r in e.tekst().splitlines()
+                                                        if "ninho: userdata" in r or "NINHO-TEST" in r]
+    finally:
+        e.stop()
+
+
 def scenario_android_kapot(a, werk, scherm):
     initrd, disk = bouw(a, werk, "android-kapot", ["android", "herstel"], gsi=True, scherm=scherm)
     e = Emulator(a, werk, "android-kapot")
@@ -759,7 +813,7 @@ def main():
     p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool", "tool-mtk"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool", "tool-mtk", "tool-blok"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -776,6 +830,8 @@ def main():
             ok, info = scenario_android_container(a, a.werk, scherm)
         elif s == "linux-echt":
             ok, info = scenario_linux_echt(a, a.werk, scherm)
+        elif s == "tool-blok":
+            ok, info = scenario_tool_blok(a, a.werk, scherm)
         elif s == "tool-mtk":
             ok, info = scenario_tool_mtk(a, a.werk, scherm)
         elif s == "tool":

@@ -265,5 +265,46 @@ class TestSamsung(Basis):
         self.assertEqual((p.naam, p.start, p.grootte), ("BOOT", 6 * 4096, 16384 * 4096))
 
 
+@unittest.skipUnless(shutil.which("sfdisk"), "sfdisk nodig")
+class TestBlok(unittest.TestCase):
+    def setUp(self):
+        import subprocess
+        self.t = tempfile.mkdtemp(prefix="ninho-blok-")
+        self.schijf = os.path.join(self.t, "sd.img")
+        with open(self.schijf, "wb") as f:
+            f.truncate(64 * MB)
+        subprocess.run(["sfdisk", "-q", self.schijf], text=True, check=True,
+                       input="label: gpt\nsize=8MiB, name=boot_a\nsize=1MiB, name=nvdata\nsize=40MiB, name=userdata\n")
+        from ninho_tool.backends import blok
+        self.blok = blok
+
+    def tearDown(self):
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def test_gpt_lezen_schrijven(self):
+        b = self.blok.Blok()
+        b.kies(self.schijf)
+        lijst = b.partities()
+        self.assertEqual([(p.naam, p.grootte) for p in lijst], [("boot_a", 8 * MB), ("nvdata", MB), ("userdata", 40 * MB)])
+        nieuw = os.path.join(self.t, "boot.img")
+        open(nieuw, "wb").write(b"BLOK" * 1000)
+        self.assertTrue(b.schrijf([("boot_a", nieuw)]))
+        uit = os.path.join(self.t, "terug.img")
+        self.assertTrue(b.lees([("boot_a", uit)]))
+        self.assertTrue(open(uit, "rb").read().startswith(b"BLOK" * 1000))
+        self.assertEqual(os.path.getsize(uit), 8 * MB)
+        with self.assertRaises(backends.GeweigerdFout):
+            b.schrijf([("nvdata", nieuw)])
+
+    def test_weigert_gekoppelde_schijf(self):
+        with open("/proc/mounts") as m:
+            bron = next((r.split()[0] for r in m if r.startswith("/dev/")), None)
+        if not bron:
+            self.skipTest("geen gekoppelde schijf om mee te testen")
+        with self.assertRaises(RuntimeError) as c:
+            self.blok.Blok().kies(bron)
+        self.assertIn("gekoppeld", str(c.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

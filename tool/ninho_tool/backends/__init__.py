@@ -76,7 +76,8 @@ def alle():
     from .rockchip import Rockchip
     from .fastboot import Fastboot
     from .samsung import Samsung
-    return [MediaTek(), Rockchip(), Fastboot(), Samsung()]
+    from .blok import Blok
+    return [MediaTek(), Rockchip(), Fastboot(), Samsung(), Blok()]
 
 
 def omgeving_pad(var, *kandidaten):

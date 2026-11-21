@@ -40,7 +40,19 @@ device from the command line):
 | MediaTek | MediaTek (BROM) | [mtkclient](https://github.com/bkerler/mtkclient) (`MTKCLIENT=<dir>` or the `mtk` command) |
 | Rockchip | Rockchip (MaskROM/Loader) | [rkdeveloptool](https://github.com/rockchip-linux/rkdeveloptool); in MaskROM also `NINHO_RK_LOADER=<loader.bin>` |
 | Fastboot | any device with an officially unlocked bootloader | Android platform-tools; no backup possible, keep the factory images |
+| Block device | anything whose storage shows up as a disk: Allwinner via U-Boot `ums`, Raspberry Pi / CM4 via `rpiboot`, an SD card in a card reader | nothing; Ninho reads the GPT itself. Refuses a disk that is mounted. Usually needs root. |
 | Samsung | Samsung Galaxy (download mode) | [Heimdall](https://github.com/Benjamin-Dobell/Heimdall); only after official OEM unlocking ("OEM LOCK: OFF"). This trips the Knox fuse for good. No backup possible: keep the original firmware. |
+
+## Other chip makers
+| Maker | Open route | Status |
+|---|---|---|
+| Allwinner | FEL boot ROM (`sunxi-fel`), U-Boot `ums` | via the block-device backend |
+| Broadcom (Raspberry Pi) | `rpiboot` (eMMC as a USB disk) | via the block-device backend; the Pi boots its own way (no Android boot image) |
+| Amlogic | USB burn mode (`pyamlboot`) | possible, per-SoC work |
+| NXP i.MX | Serial Download Protocol (`uuu`) | possible; production devices often have secure boot on |
+| Unisoc | download mode (`spd_dump`) | only with the device's own FDL loaders; locked bootloaders usually verify boot |
+| Qualcomm | EDL needs a per-device signed loader | fastboot after official unlocking only |
+| Samsung Exynos, Google Tensor | no open boot ROM route | Heimdall / fastboot |
 
 ## Google Pixel
 Pixels can be unlocked officially (Developer options > OEM unlocking, then `fastboot flashing unlock`), so they fit

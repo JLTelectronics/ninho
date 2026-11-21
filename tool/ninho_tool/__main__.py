@@ -40,6 +40,12 @@ def verbinden():
     ui.kop("Verbinden: " + b.naam)
     for i, r in enumerate(b.uitleg_verbinden, 1):
         ui.info("%d. %s" % (i, r))
+    if getattr(b, "vraag_pad", None):
+        try:
+            b.kies(ui.vraag_pad(b.vraag_pad))
+        except Exception as e:
+            ui.fout(str(e))
+            return
     if b.vraag_ontgrendeld and not ui.bevestig_typen(b.vraag_ontgrendeld, "ONTGRENDELD"):
         ui.info("Ninho werkt alleen met een officieel ontgrendelde bootloader.")
         return
