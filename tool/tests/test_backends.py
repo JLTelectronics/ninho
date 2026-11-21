@@ -1,0 +1,216 @@
+"""De echte backends tegen nagemaakte versies van mtkclient, rkdeveloptool en fastboot."""
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import textwrap
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ninho_tool import backends  # noqa: E402
+from ninho_tool.backends import fastboot, mediatek, rockchip  # noqa: E402
+
+MB = 1 << 20
+PARTITIES = [("boot_a", 2), ("nvdata", 1), ("userdata", 4)]
+
+
+def schrijf_script(pad, inhoud):
+    with open(pad, "w") as f:
+        f.write("#!%s\n" % sys.executable + textwrap.dedent(inhoud))
+    os.chmod(pad, os.stat(pad).st_mode | stat.S_IEXEC)
+
+
+class Basis(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="ninho-be-")
+        self.schijf = os.path.join(self.t, "schijf.img")
+        self.layout = []
+        pos = MB
+        with open(self.schijf, "wb") as f:
+            f.truncate(pos + sum(g for _, g in PARTITIES) * MB + MB)
+            for naam, g in PARTITIES:
+                f.seek(pos)
+                f.write((naam.encode() * (MB // len(naam) + 1))[:g * MB])
+                self.layout.append((naam, pos, g * MB))
+                pos += g * MB
+        self.oud_path = os.environ["PATH"]
+        self.bin = os.path.join(self.t, "bin")
+        os.makedirs(self.bin)
+        os.environ["PATH"] = self.bin + os.pathsep + self.oud_path
+        os.environ["NEP_SCHIJF"] = self.schijf
+        os.environ["NEP_LAYOUT"] = ";".join("%s,%d,%d" % p for p in self.layout)
+
+    def tearDown(self):
+        os.environ["PATH"] = self.oud_path
+        shutil.rmtree(self.t, ignore_errors=True)
+
+    def stuk(self, naam):
+        for n, start, g in self.layout:
+            if n == naam:
+                with open(self.schijf, "rb") as f:
+                    f.seek(start)
+                    return f.read(g)
+
+    def leeg_bestand(self, naam, inhoud):
+        p = os.path.join(self.t, naam)
+        with open(p, "wb") as f:
+            f.write(inhoud)
+        return p
+
+
+NEP_MTK = r'''
+import os, sys
+layout = [(n, int(s), int(g)) for n, s, g in (x.split(",") for x in os.environ["NEP_LAYOUT"].split(";"))]
+schijf = os.environ["NEP_SCHIJF"]
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "printgpt":
+    print("GPT Table:\n-------------")
+    for n, s, g in layout:
+        print("%s:%sOffset 0x%016x, Length 0x%016x, Flags 0x00000000, UUID x, Type EFI_BASIC_DATA" % (n, " " * (20 - len(n)), s, g))
+elif cmd in ("r", "w"):
+    namen, bestanden = sys.argv[2].split(","), sys.argv[3].split(",")
+    for naam, pad in zip(namen, bestanden):
+        n, s, g = next(x for x in layout if x[0] == naam)
+        with open(schijf, "r+b") as d:
+            d.seek(s)
+            if cmd == "r":
+                open(pad, "wb").write(d.read(g))
+            else:
+                data = open(pad, "rb").read()
+                if len(data) > g:
+                    sys.exit("te groot")
+                d.write(data)
+'''
+
+NEP_RK = r'''
+import os, sys
+layout = [(n, int(s), int(g)) for n, s, g in (x.split(",") for x in os.environ["NEP_LAYOUT"].split(";"))]
+schijf = os.environ["NEP_SCHIJF"]
+cmd = sys.argv[1]
+if cmd == "ld":
+    print("DevNo=1\tVid=0x2207,Pid=0x350a,LocationID=13\t" + os.environ.get("NEP_RK_MODUS", "Loader"))
+elif cmd == "rfi":
+    print("Flash Info:\n\tManufacturer: SAMSUNG, value=00\n\tFlash Size: 8 MB\n\tFlash Size: %d Sectors" % (os.path.getsize(schijf) // 512 + 34))
+elif cmd == "ppt":
+    print("**********Partition Info(GPT)**********\nNO  LBA       Name")
+    for i, (n, s, g) in enumerate(layout):
+        print("%02d  %08X  %s" % (i, s // 512, n))
+elif cmd == "rl":
+    begin, lengte, pad = int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+    with open(schijf, "rb") as d:
+        d.seek(begin * 512)
+        open(pad, "wb").write(d.read(lengte * 512))
+elif cmd == "wl":
+    begin, pad = int(sys.argv[2]), sys.argv[3]
+    with open(schijf, "r+b") as d:
+        d.seek(begin * 512)
+        d.write(open(pad, "rb").read())
+elif cmd == "db":
+    open(os.environ["NEP_SCHIJF"] + ".loader", "w").write(sys.argv[2])
+'''
+
+NEP_FB = r'''
+import os, sys
+layout = [(n, int(s), int(g)) for n, s, g in (x.split(",") for x in os.environ["NEP_LAYOUT"].split(";"))]
+schijf = os.environ["NEP_SCHIJF"]
+cmd = sys.argv[1]
+if cmd == "getvar":
+    for n, s, g in layout:
+        sys.stderr.write("(bootloader) partition-size:%s: 0x%x\n" % (n, g))
+    sys.stderr.write("(bootloader) unlocked: %s\nall: Done!!\n" % os.environ.get("NEP_ONTGRENDELD", "yes"))
+elif cmd == "flash":
+    naam, pad = sys.argv[2], sys.argv[3]
+    n, s, g = next(x for x in layout if x[0] == naam)
+    with open(schijf, "r+b") as d:
+        d.seek(s)
+        d.write(open(pad, "rb").read())
+elif cmd == "boot":
+    open(schijf + ".geboot", "w").write(sys.argv[2])
+'''
+
+
+class TestMediaTek(Basis):
+    def setUp(self):
+        super().setUp()
+        mtk = os.path.join(self.t, "mtkclient")
+        os.makedirs(mtk)
+        schrijf_script(os.path.join(mtk, "mtk.py"), NEP_MTK)
+        os.environ["MTKCLIENT"] = mtk
+        self.addCleanup(os.environ.pop, "MTKCLIENT", None)
+
+    def test_alles(self):
+        b = mediatek.MediaTek()
+        self.assertTrue(b.beschikbaar()[0])
+        lijst = b.partities()
+        self.assertEqual([(p.naam, p.start, p.grootte) for p in lijst], self.layout)
+        uit = os.path.join(self.t, "nv.img")
+        self.assertTrue(b.lees([("nvdata", uit)]))
+        self.assertEqual(open(uit, "rb").read(), self.stuk("nvdata"))
+        nieuw = self.leeg_bestand("boot.img", b"NINHO" * 1000)
+        self.assertTrue(b.schrijf([("boot_a", nieuw)]))
+        self.assertTrue(self.stuk("boot_a").startswith(b"NINHO" * 1000))
+        nv = self.stuk("nvdata")
+        with self.assertRaises(backends.GeweigerdFout):
+            b.schrijf([("nvdata", nieuw)])
+        self.assertEqual(self.stuk("nvdata"), nv)
+
+
+class TestRockchip(Basis):
+    def setUp(self):
+        super().setUp()
+        schrijf_script(os.path.join(self.bin, "rkdeveloptool"), NEP_RK)
+
+    def test_alles(self):
+        b = rockchip.Rockchip()
+        self.assertTrue(b.beschikbaar()[0])
+        lijst = b.partities()
+        self.assertEqual([(p.naam, p.start) for p in lijst], [(n, s) for n, s, _ in self.layout])
+        self.assertEqual(lijst[0].grootte, self.layout[0][2])
+        uit = os.path.join(self.t, "boot.img")
+        self.assertTrue(b.lees([("boot_a", uit)]))
+        self.assertEqual(open(uit, "rb").read(), self.stuk("boot_a"))
+        nieuw = self.leeg_bestand("ud.img", b"SCHIJF" * 1000)
+        self.assertTrue(b.schrijf([("userdata", nieuw)]))
+        self.assertTrue(self.stuk("userdata").startswith(b"SCHIJF" * 1000))
+        te_groot = self.leeg_bestand("groot.img", b"x" * (3 * MB))
+        with self.assertRaises(RuntimeError):
+            b.schrijf([("boot_a", te_groot)])
+
+    def test_maskrom_zonder_loader(self):
+        os.environ["NEP_RK_MODUS"] = "Maskrom"
+        self.addCleanup(os.environ.pop, "NEP_RK_MODUS", None)
+        os.environ.pop("NINHO_RK_LOADER", None)
+        with self.assertRaises(RuntimeError) as c:
+            rockchip.Rockchip().partities()
+        self.assertIn("NINHO_RK_LOADER", str(c.exception))
+
+
+class TestFastboot(Basis):
+    def setUp(self):
+        super().setUp()
+        schrijf_script(os.path.join(self.bin, "fastboot"), NEP_FB)
+
+    def test_ontgrendeld(self):
+        b = fastboot.Fastboot()
+        lijst = b.partities()
+        self.assertEqual(sorted(p.naam for p in lijst), sorted(n for n, _, _ in self.layout))
+        nieuw = self.leeg_bestand("boot.img", b"FB" * 100)
+        self.assertTrue(b.schrijf([("boot_a", nieuw)]))
+        self.assertTrue(self.stuk("boot_a").startswith(b"FB" * 100))
+        self.assertTrue(b.tijdelijk_opstarten(nieuw))
+        self.assertEqual(open(self.schijf + ".geboot").read(), nieuw)
+        with self.assertRaises(RuntimeError):
+            b.lees([("boot_a", "x")])
+
+    def test_vergrendeld_geweigerd(self):
+        os.environ["NEP_ONTGRENDELD"] = "no"
+        self.addCleanup(os.environ.pop, "NEP_ONTGRENDELD", None)
+        with self.assertRaises(RuntimeError) as c:
+            fastboot.Fastboot().partities()
+        self.assertIn("omzeilt geen vergrendeling", str(c.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
