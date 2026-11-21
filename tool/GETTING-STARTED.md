@@ -17,15 +17,16 @@ cd ~/Documents/GitHub/ninho/tool
 ```sh
 ./ninho                 # English; Dutch: NINHO_LANG=nl ./ninho, or menu 9
 ```
-1. **Connect and identify a device** → `MediaTek`. Put the DASH into BROM as usual
-   (unplug USB-C, wait 2–3 s, plug in, no buttons). You should see: *DASH01 (MT6771, round 480x480)*.
+1. **Connect and identify a device** → `MediaTek`. Put the DASH into BROM (USB may stay plugged in):
+   hold **red + blue + power** until the screen goes **black**, release power, keep holding **red + blue**
+   for ~10 seconds. You should see: *DASH01 (MT6771, round 480x480)*.
 2. **Make a backup** → choose a folder, userdata is not needed. Wait for *backup verified*.
 
 ## 3. Install: Linux only
 3. **Install** → `Linux only`.
 4. busybox: `y` (download), Alpine: `y` (download), extra space e.g. `2048`.
 5. Read the **dry run**: only `boot_a`, `userdata` and `para` (first 2 KB) are written.
-6. Type `YES` and put the DASH into BROM again when mtkclient asks for it.
+6. Type `YES` and put the DASH into BROM again (red + blue + power, see step 1) when mtkclient waits for it.
 
 ## 4. What you should see
 - The **Ninho start screen** ("Starting Linux..."), 2 seconds. Press a button or tap to get the menu.

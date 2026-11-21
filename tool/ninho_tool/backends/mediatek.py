@@ -29,7 +29,11 @@ class MediaTek(Backend):
                 T("Start the command; the tool waits for the device.", "Start de opdracht; de tool wacht op het toestel."),
                 T("Plug in the USB cable without buttons (or hold volume up/down, depending on the device).",
                   "Sluit de USB-kabel aan zonder knoppen (of houd volume-omhoog/omlaag vast, afhankelijk van het toestel)."),
-                T("mtkclient picks up the connection by itself.", "mtkclient pakt de verbinding vanzelf op.")]
+                T("mtkclient picks up the connection by itself.", "mtkclient pakt de verbinding vanzelf op."),
+                T("DASH01: USB may stay plugged in. Hold red + blue + power until the screen goes BLACK, release power, "
+                  "keep holding red + blue for ~10 seconds.",
+                  "DASH01: USB mag blijven zitten. Houd rood + blauw + power vast tot het scherm ZWART wordt, laat power "
+                  "los en houd rood + blauw nog ~10 seconden vast.")]
 
     def __init__(self):
         self.map = omgeving_pad("MTKCLIENT", "~/mtkclient", "/opt/mtkclient")

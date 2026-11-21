@@ -17,15 +17,16 @@ cd ~/Documents/GitHub/ninho/tool
 ```sh
 NINHO_LANG=nl ./ninho       # Nederlands (standaard is Engels; of kies menu 9 "Language / Taal")
 ```
-1. **Toestel verbinden** → `MediaTek`. Zet de DASH in BROM zoals je gewend bent
-   (USB-C eruit, 2–3 s wachten, erin, geen knoppen). Je hoort te zien: *DASH01 (MT6771, rond 480x480)*.
+1. **Toestel verbinden** → `MediaTek`. Zet de DASH in BROM (USB mag blijven zitten): houd
+   **rood + blauw + power** vast tot het scherm **zwart** wordt, laat power los en houd **rood + blauw** nog
+   ~10 seconden vast. Je hoort te zien: *DASH01 (MT6771, rond 480x480)*.
 2. **Back-up maken** → kies een map, userdata hoeft niet mee. Wacht op *back-up gecontroleerd*.
 
 ## 3. Installeren: alleen Linux
 3. **Installeren** → `Alleen Linux`.
 4. busybox: `j` (downloaden), Alpine: `j` (downloaden), extra ruimte bijv. `2048`.
 5. Lees de **droge proef**: alleen `boot_a`, `userdata` en `para` (eerste 2 KB) worden geschreven.
-6. Typ `JA` en zet de DASH weer in BROM als mtkclient daarom vraagt.
+6. Typ `JA` en zet de DASH weer in BROM (rood + blauw + power, zie stap 1) als mtkclient erop wacht.
 
 ## 4. Wat je hoort te zien
 - Het **Ninho-startscherm** ("Linux start..."), 2 seconden. Druk je een knop, dan krijg je het menu.
