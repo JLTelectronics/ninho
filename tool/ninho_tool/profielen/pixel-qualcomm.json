@@ -5,12 +5,21 @@
   "ramdisk_partitie": "boot",
   "para_bcb": false,
   "herkenning": {
-    "producten": ["flame", "coral", "sunfish", "bramble", "redfin", "barbet"]
+    "producten": [
+      "flame",
+      "coral",
+      "sunfish",
+      "bramble",
+      "redfin",
+      "barbet"
+    ]
   },
   "notities": [
     "Officieel ontgrendelen: Ontwikkelaarsopties > OEM-ontgrendeling, dan 'fastboot flashing unlock' (wist alles).",
-    "Testopstarten zonder flashen kan met 'fastboot boot'.",
+    "Testopstarten zonder flashen kan met 'fastboot boot' (getest op de Pixel 5 met Lume Pure).",
+    "Modules volgen Android's modprobe-regels: op de Pixel 5 hangt het toestel anders (softdep qcom_pdc pre: watchdog_v2).",
+    "Scherm: msm_drm heeft dsi_display0 van de kernel-opdrachtregel nodig; Ninho geeft die door bij het laden.",
     "Pixel 3 en ouder worden niet ondersteund (die starten zonder ramdisk-init).",
-    "Ninho overschrijft userdata. Terug: originele fabrieksimage flashen en daarna 'fastboot -w'."
+    "Ninho overschrijft userdata. Terug: originele boot flashen (de tool kan dat) en daarna 'fastboot -w'."
   ]
 }

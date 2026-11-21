@@ -274,11 +274,34 @@ def lees_boot_bron(pad, partitie="boot"):
     return data
 
 
+APPARAATNODES = [("dev/console", 5, 1), ("dev/null", 1, 3), ("dev/kmsg", 1, 11), ("dev/urandom", 1, 9)]
+
+
+def avb_voettekst(data):
+    """(origineel_formaat, vbmeta_offset, vbmeta_grootte) als de image een AVB-voettekst heeft, anders None."""
+    if len(data) >= 64 and data[-64:-60] == b"AVBf":
+        return struct.unpack(">QQQ", data[-52:-28])
+    return None
+
+
+def met_avb(nieuw, origineel, totaal):
+    """Zoals mkinitboot9: de originele vbmeta direct na de nieuwe image, de voettekst aan het eind van de
+    partitie. Een ontgrendelde bootloader accepteert dat de hash niet meer klopt."""
+    _, vbo, vbs = avb_voettekst(origineel)
+    vbmeta = origineel[vbo:vbo + vbs]
+    if len(nieuw) + vbs + 64 > totaal:
+        raise ValueError("Ninho past niet naast de AVB-gegevens in de partitie (%d > %d bytes)"
+                         % (len(nieuw) + vbs + 64, totaal))
+    voet = origineel[-64:-52] + struct.pack(">QQQ", len(nieuw), len(nieuw), vbs) + origineel[-28:]
+    return nieuw + vbmeta + b"\0" * (totaal - len(nieuw) - vbs - 64) + voet
+
+
 def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, partitie_grootte=None):
     fout = controleer_busybox(busybox)
     if fout:
         raise ValueError("busybox: " + fout)
-    bi = bootimg.BootImage(lees_boot_bron(bron, prof.ramdisk_partitie or "boot"))
+    origineel = lees_boot_bron(bron, prof.ramdisk_partitie or "boot")
+    bi = bootimg.BootImage(origineel)
     if not bi.ramdisk_size:
         raise ValueError("deze boot-image heeft geen ramdisk (kijk of het toestel een init_boot-partitie heeft)")
     rd, soort = bootimg.uitpakken(bi.ramdisk)
@@ -292,8 +315,10 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
     beelden, sconf = _schermen(prof, opties)
     conf = {"NINHO_VERSIE": VERSIE, "OPTIES": " ".join(opties), "STANDAARD": standaard or opties[0],
             "TIMEOUT": int(timeout)}
+    if getattr(prof, "usb_vasthouden", False):
+        conf["USB_VASTHOUDEN"] = 1
     conf.update(sconf)
-    conf_tekst = "".join('%s="%s"\n' % (k, conf[k]) for k in sorted(conf))
+    conf_tekst = "".join('%s="%s"\n' % (k, conf[k]) for k in sorted(conf) if not k.startswith("_"))
     nieuw = [cpio.map_("ninho"), cpio.map_("ninho/scherm")]
     with open(busybox, "rb") as f:
         nieuw.append(cpio.bestand("ninho/busybox", f.read(), 0o755))
@@ -308,8 +333,15 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
     for d in ("proc", "sys", "dev", "tmp", "mnt"):
         if d not in namen:
             nieuw.append(cpio.map_(d))
+    for naam, ma, mi in APPARAATNODES:
+        if naam not in namen:
+            nieuw.append(cpio.Entry(naam, stat.S_IFCHR | 0o600, rdevmajor=ma, rdevminor=mi))
     data = bi.met_ramdisk(bootimg.inpakken(cpio.schrijf(entries + nieuw), soort))
-    if partitie_grootte:
+    totaal = partitie_grootte or (len(origineel) if avb_voettekst(origineel) else None)
+    if avb_voettekst(origineel):
+        conf["_AVB"] = "behouden"
+        data = met_avb(data, origineel, totaal)
+    elif partitie_grootte:
         if len(data) > partitie_grootte:
             raise ValueError("nieuwe boot-image (%d MB) past niet in de partitie (%d MB)"
                              % (len(data) >> 20, partitie_grootte >> 20))

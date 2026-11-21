@@ -61,6 +61,16 @@ work yet this early in the boot, so the menu is used blind with volume and power
 profile with *Profiel maken uit een Ninho-log*. Ninho overwrites `userdata`; to go back, flash the original
 factory image and run `fastboot -w`.
 
+### Lessons from Lume Pure (Pixel 5 and Pixel 9)
+Ninho follows what made the own-init OS Lume Pure work on real Pixels:
+- modules are loaded like Android's libmodprobe (on the Pixel 5 a plain top-to-bottom `modules.load` hangs on
+  the watchdog; `msm_drm` needs `dsi_display0` from the kernel command line);
+- the original AVB vbmeta and footer are kept on the new image (the unlocked bootloader accepts the changed hash);
+- the ramdisk keeps its compression (lz4 legacy after an lz4 vendor ramdisk) and gets `/dev/console`,
+  `/dev/null`, `/dev/kmsg`, `/dev/urandom`; Ninho opens fd 0-2 first (PID 1 starts without them);
+- without devtmpfs (GKI) `/dev` is filled from `/sys`;
+- on Tensor Pixels the USB controller is held back (its PHY crashes outside Android/pKVM).
+
 ## What gets written
 Only `boot`/`init_boot` (the boot system, original kernel kept), `userdata` (the Ninho disk) and, on profiles
 that need it, the first 2 KB of `para`. Every other partition is refused by the tool — modem, IMEI,
@@ -110,7 +120,7 @@ python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, b
 | `origineel` | Without a Ninho disk the original system starts. |
 | `linux` | Alpine Linux starts as PID 1 from the ext4 image on the Ninho disk (`switch_root`). |
 | `linux-echt` | An unmodified Alpine with its own busybox init starts the USB shell that the tool added. |
-| `emmc` | Like a GKI phone: the storage driver (SD/eMMC) is a module in the ramdisk; Ninho loads it, finds `userdata` on `mmcblk0` and starts Linux. |
+| `emmc` | Like a GKI phone: the storage driver (SD/eMMC) is a module in the ramdisk, `modules.load` is out of order and only lists the top modules. Ninho follows Android's modprobe rules (`modules.dep`, softdep, blocklist, `modules.options` and `module.param=` from the kernel command line), loads all 7 modules, finds `userdata` on `mmcblk0` and starts Linux. |
 | `menu` | The menu appears on screen; arrow/volume keys move, Enter/power selects. |
 | `herstel` | Choosing recovery shows the recovery screen and starts the USB shell. |
 | `touch` | Tapping a menu item selects it. |

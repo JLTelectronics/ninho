@@ -57,7 +57,7 @@ def schrijf_op(pad, offset, bron):
                 d.write(stuk)
 
 
-def stock_boot(pad, modules, busybox):
+def stock_boot(pad, modules, busybox, laadlijst=None, extra=None):
     with open(busybox, "rb") as f:
         bb = f.read()
     entries = [cpio.bestand("init", STOCK_INIT), cpio.map_("bin"), cpio.bestand("bin/busybox", bb),
@@ -66,8 +66,10 @@ def stock_boot(pad, modules, busybox):
         with open(m, "rb") as f:
             entries.append(cpio.bestand("lib/modules/" + os.path.basename(m), f.read(), 0o644))
     if modules:
-        lijst = "".join(os.path.basename(m) + "\n" for m in modules).encode()
-        entries.append(cpio.bestand("lib/modules/modules.load", lijst, 0o644))
+        namen = laadlijst or [os.path.basename(m) for m in modules]
+        entries.append(cpio.bestand("lib/modules/modules.load", "".join(n + "\n" for n in namen).encode(), 0o644))
+    for naam, inhoud in (extra or {}).items():
+        entries.append(cpio.bestand("lib/modules/" + naam, inhoud.encode(), 0o644))
     rd = gzip.compress(cpio.schrijf(entries))
     page = 4096
     kop = bytearray(page)
@@ -194,13 +196,13 @@ class Emulator:
         self.mon = os.path.join(kort, "m")
         self.qmp_pad = os.path.join(kort, "q")
 
-    def start(self, initrd, schijf_, opslag="virtio"):
+    def start(self, initrd, schijf_, opslag="virtio", cmdline=""):
         for p in (self.log, self.mon, self.qmp_pad):
             if os.path.exists(p):
                 os.remove(p)
         cmd = [self.a.qemu, "-machine", "virt", "-cpu", "cortex-a57", "-smp", "2", "-m", "1024",
                "-bios", self.a.bios, "-kernel", self.a.kernel, "-initrd", initrd,
-               "-append", "console=ttyAMA0 loglevel=7 panic=-1",
+               "-append", ("console=ttyAMA0 loglevel=7 panic=-1 " + cmdline).strip(),
                "-drive", "file=%s,if=none,id=d0,format=raw" % schijf_] + (
                    ["-device", "virtio-blk-pci,drive=d0"] if opslag == "virtio" else
                    ["-device", "sdhci-pci", "-device", "sd-card,drive=d0"]) + [
@@ -266,13 +268,13 @@ class Emulator:
 
 
 def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=None, timeout=8, touch_max=None,
-         userdata_mb=1400):
+         userdata_mb=1400, laadlijst=None, modextra=None):
     prof = profiel.automatisch("mediatek", [])
     if scherm:
         prof.breedte, prof.hoogte, prof.formaat, prof.rond = scherm[0], scherm[1], "bgra8888", False
         prof.touch_max_y = touch_max or scherm[1]
     stock = os.path.join(werk, "stock-boot.img")
-    stock_boot(stock, a.module, a.busybox)
+    stock_boot(stock, a.module, a.busybox, laadlijst, modextra)
     ninho = os.path.join(werk, naam + "-boot.img")
     bouwen.bouw_boot(stock, ninho, a.busybox, prof, opties, standaard=standaard, timeout=timeout)
     initrd = os.path.join(werk, naam + ".initrd")
@@ -461,15 +463,20 @@ def scenario_android_container(a, werk, scherm):
 
 
 def scenario_emmc(a, werk, scherm):
-    initrd, disk = bouw(a, werk, "emmc", ["linux", "herstel"], linux=True, scherm=scherm, userdata_mb=2028)
+    deps = ("mmc_block.ko: rpmb-core.ko\n"
+            "sdhci-pci.ko: sdhci-uhs2.ko cqhci.ko sdhci.ko\n"
+            "sdhci-uhs2.ko: sdhci.ko\n")
+    initrd, disk = bouw(a, werk, "emmc", ["linux", "herstel"], linux=True, scherm=scherm, userdata_mb=2028,
+                        laadlijst=["virtio_input.ko", "sdhci-pci.ko", "mmc_block.ko"],
+                        modextra={"modules.dep": deps, "modules.options": "options mmc_block perdev_minors=16\n"})
     e = Emulator(a, werk, "emmc")
-    e.start(initrd, disk, opslag="emmc")
+    e.start(initrd, disk, opslag="emmc", cmdline="sdhci.debug_quirks2=0")
     try:
         ok = e.wacht("NINHO-TEST: ALPINE", 400)
         t = e.tekst()
         regels = [r.strip()[-100:] for r in t.splitlines()
-                  if "ninho: userdata" in r or "mmcblk0: mmc" in r or "NINHO-TEST" in r or "sdhci-pci" in r][:6]
-        ok = ok and "/dev/mmcblk" in t
+                  if "ninho: userdata" in r or "mmcblk0: mmc" in r or "NINHO-TEST" in r or "ninho: module" in r][:8]
+        ok = ok and "/dev/mmcblk" in t and "perdev_minors=16" in t and "debug_quirks2=0" in t
         return ok, regels
     finally:
         e.stop()

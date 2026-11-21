@@ -277,6 +277,43 @@ class Test(unittest.TestCase):
         self.assertEqual(cli.main(["schijf", "--uit", self.p("d.img"), "--linux", self.p("g")]), 0)
         self.assertIn("LINUX_OFF", schijf.lees_kop(open(self.p("d.img"), "rb").read(4096)))
 
+    def test_avb_voettekst_en_nodes(self):
+        totaal = 1 << 20
+        kern = boot_v2(b"", ramdisk(b"#!avb-init"), b"")
+        vbmeta = b"AVB0" + os.urandom(1020)
+        img = bytearray(totaal)
+        img[:len(kern)] = kern
+        vbo = 512 * 1024
+        img[vbo:vbo + len(vbmeta)] = vbmeta
+        img[-64:] = b"AVBf" + struct.pack(">II", 1, 0) + struct.pack(">QQQ", len(kern), vbo, len(vbmeta)) + b"\0" * 28
+        with open(self.p("init_boot.img"), "wb") as f:
+            f.write(bytes(img))
+        nep_busybox(self.p("bb"))
+        prof = [p for p in profiel.alle() if p.id == "pixel-tensor"][0]
+        conf = bouwen.bouw_boot(self.p("init_boot.img"), self.p("uit.img"), self.p("bb"), prof, ["linux", "herstel"])
+        uit = open(self.p("uit.img"), "rb").read()
+        self.assertEqual(len(uit), totaal)
+        self.assertEqual(uit[-64:-52], img[-64:-52])
+        orig, nvbo, nvbs = struct.unpack(">QQQ", uit[-52:-28])
+        self.assertEqual((orig, nvbs), (nvbo, len(vbmeta)))
+        self.assertEqual(uit[nvbo:nvbo + nvbs], vbmeta)
+        bi = bootimg.BootImage(uit)
+        self.assertEqual(bi.ramdisk_off + bi.ramdisk_size <= nvbo, True)
+        entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        for naam, ma, mi in bouwen.APPARAATNODES:
+            self.assertTrue(entries[naam].mode & 0o020000, naam)
+            self.assertEqual((entries[naam].rdevmajor, entries[naam].rdevminor), (ma, mi))
+        self.assertIn('USB_VASTHOUDEN="1"', entries["ninho/ninho.conf"].data.decode())
+        self.assertNotIn("_AVB", entries["ninho/ninho.conf"].data.decode())
+        self.assertEqual(conf["_AVB"], "behouden")
+        groot = bytearray(img)
+        groot[-52:-28] = struct.pack(">QQQ", len(kern), totaal - 64 - 1000, 1000)
+        with open(self.p("vol.img"), "wb") as f:
+            f.write(bytes(groot))
+        with self.assertRaises(ValueError):
+            bouwen.bouw_boot(self.p("vol.img"), self.p("x.img"), self.p("bb"), prof, ["linux", "herstel"],
+                             partitie_grootte=len(kern) + 1000)
+
     def test_profiel_uit_log(self):
         from ninho_tool import profielhulp
         log = ("[2.5] ninho: scherm: 480,1440 32bpp stride=1920 modus=U:480x480p-60 naam=mtkfb\n"
@@ -376,6 +413,28 @@ class Test(unittest.TestCase):
                             (APPARAAT, self.p("super.img"))], capture_output=True, text=True,
                            env={"NINHO_TMP": self.t, "PATH": os.environ["PATH"]})
         self.assertNotEqual(r.returncode, 0)
+
+    @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
+    def test_modules_libmodprobe_volgorde(self):
+        m = self.p("mods")
+        os.makedirs(m)
+        for naam in ("msm-drm", "qcom_pdc", "watchdog_v2", "dep-a", "dep-b", "na_drm", "touch-x"):
+            open(os.path.join(m, naam + ".ko"), "w").write("x")
+        open(os.path.join(m, "modules.load"), "w").write("qcom_pdc.ko\nmsm-drm.ko\ntouch-x.ko\n")
+        open(os.path.join(m, "modules.dep"), "w").write("msm-drm.ko: dep-b.ko dep-a.ko\ndep-b.ko: dep-a.ko\n")
+        open(os.path.join(m, "modules.softdep"), "w").write(
+            "softdep qcom_pdc pre: watchdog_v2\nsoftdep msm_drm pre: qcom-pdc post: na-drm\n")
+        open(os.path.join(m, "modules.options"), "w").write("options msm_drm eenopt=1\n")
+        open(os.path.join(m, "modules.blocklist"), "w").write("blocklist touch-x.ko\n")
+        open(self.p("cmdline"), "w").write("console=ttyS0 msm_drm.dsi_display0=qcom,panel:cfg0 androidboot.x=y\n")
+        script = ('. "%s/lib.sh"; insmod() { echo "$*" >> "%s/volgorde"; }; log() { :; }; mdev() { :; }; laad_modules'
+                  % (APPARAAT, self.t))
+        r = subprocess.run(["busybox", "sh", "-c", script], capture_output=True, text=True,
+                           env={"NINHO_TMP": self.t, "MODULES_MAP": m, "CMDLINE": self.p("cmdline"),
+                                "PATH": os.environ["PATH"]})
+        volgorde = [r_.replace(m + "/", "") for r_ in open(self.p("volgorde")).read().splitlines()]
+        self.assertEqual(volgorde, ["watchdog_v2.ko", "qcom_pdc.ko", "dep-a.ko", "dep-b.ko",
+                                    "msm-drm.ko eenopt=1 dsi_display0=qcom,panel:cfg0", "na_drm.ko"], r.stderr)
 
     @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
     def test_apparaat_scripts_syntax(self):

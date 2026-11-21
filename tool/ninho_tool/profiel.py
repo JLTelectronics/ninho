@@ -21,6 +21,7 @@ class Profiel:
         self.chip = d.get("chip", "mediatek")
         self.ramdisk_partitie = d.get("ramdisk_partitie")
         self.para_bcb = bool(d.get("para_bcb", False))
+        self.usb_vasthouden = bool(d.get("usb_vasthouden", False))
         s = d.get("scherm", {})
         self.breedte = int(s.get("breedte", 0))
         self.hoogte = int(s.get("hoogte", 0))
@@ -32,7 +33,7 @@ class Profiel:
 
     def als_dict(self):
         return {"naam": self.naam, "id": self.id, "chip": self.chip, "ramdisk_partitie": self.ramdisk_partitie,
-                "para_bcb": self.para_bcb,
+                "para_bcb": self.para_bcb, "usb_vasthouden": self.usb_vasthouden,
                 "scherm": {"breedte": self.breedte, "hoogte": self.hoogte, "formaat": self.formaat,
                            "rond": self.rond, "touch_max_y": self.touch_max_y},
                 "notities": self.notities}

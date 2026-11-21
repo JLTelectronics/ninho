@@ -1,4 +1,6 @@
 #!/ninho/busybox sh
+[ -c /dev/null ] && exec 0</dev/null
+[ -c /dev/kmsg ] && exec 1>/dev/kmsg 2>&1
 BB=/ninho/busybox
 export PATH=/ninho/bin
 
@@ -6,7 +8,7 @@ $BB mkdir -p /ninho/bin /proc /sys /dev /tmp /mnt
 $BB --install -s /ninho/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
-mount -t devtmpfs devtmpfs /dev
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || GEEN_DEVTMPFS=1
 mount -t tmpfs tmpfs /tmp
 mdev -s 2>/dev/null
 [ -c /dev/kmsg ] && exec >/dev/kmsg 2>&1
@@ -14,7 +16,7 @@ mdev -s 2>/dev/null
 . /ninho/ninho.conf
 . /ninho/lib.sh
 
-log "Ninho $NINHO_VERSIE start"
+log "Ninho $NINHO_VERSIE start${GEEN_DEVTMPFS:+ (geen devtmpfs: /dev gevuld uit /sys)}"
 DEV=$(zoek_userdata)
 [ -n "$DEV" ] && log "userdata: $DEV"
 if [ -z "$DEV" ] || ! lees_kop "$DEV"; then

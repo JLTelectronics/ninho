@@ -35,16 +35,76 @@ vind_partitie() {
   return 1
 }
 
+mod_n() { b=${1##*/}; b=${b%.ko}; echo "$b" | tr - _; }
+
+mod_bereid() {
+  M=${MODULES_MAP:-/lib/modules}
+  rm -f $T/m.pad $T/m.dep $T/m.pre $T/m.post $T/m.opt $T/m.blok $T/m.klaar $T/m.ok
+  touch $T/m.pad $T/m.dep $T/m.pre $T/m.post $T/m.opt $T/m.blok $T/m.klaar $T/m.ok
+  lijst=""
+  for f in dep softdep options blocklist; do [ -f "$M/modules.$f" ] && lijst="$lijst $M/modules.$f"; done
+  [ -n "$lijst" ] && awk -v T="$T" '
+    function n(s) { sub(/.*\//, "", s); sub(/\.ko$/, "", s); gsub(/-/, "_", s); return s }
+    FILENAME ~ /modules\.dep$/ {
+      split($0, a, ":"); k = n(a[1]); print k, a[1] > (T "/m.pad")
+      m = split(a[2], d, " "); s = k; for (i = m; i >= 1; i--) s = s " " n(d[i]); print s > (T "/m.dep"); next }
+    FILENAME ~ /modules\.softdep$/ && $1 == "softdep" {
+      k = n($2); modus = ""; pre = k; post = k
+      for (i = 3; i <= NF; i++) {
+        if ($i == "pre:") { modus = "pre"; continue }
+        if ($i == "post:") { modus = "post"; continue }
+        if (modus == "pre") pre = pre " " n($i); else if (modus == "post") post = post " " n($i)
+      }
+      print pre > (T "/m.pre"); print post > (T "/m.post"); next }
+    FILENAME ~ /modules\.options$/ && $1 == "options" {
+      k = n($2); $1 = ""; $2 = ""; sub(/^ +/, ""); print k, $0 > (T "/m.opt"); next }
+    FILENAME ~ /modules\.blocklist$/ && $1 == "blocklist" { print n($2) > (T "/m.blok"); next }
+  ' $lijst
+  for f in "$M"/*.ko; do [ -f "$f" ] && echo "$(mod_n "$f") ${f##*/}"; done >> $T/m.pad
+  for tok in $(cat "${CMDLINE:-/proc/cmdline}" 2>/dev/null); do
+    case "$tok" in
+      *=*) k=${tok%%=*}; case "$k" in *.*) echo "$(echo "${k%%.*}" | tr - _) ${k#*.}=${tok#*=}" >> $T/m.opt ;; esac ;;
+    esac
+  done
+}
+
+mod_laad() {
+  local k d p opties diep
+  k=$1; diep=${2:-0}
+  grep -qx "$k" $T/m.klaar && return 0
+  echo "$k" >> $T/m.klaar
+  [ "$diep" -lt 30 ] || return 1
+  for d in $(sed -n "s/^$k //p" $T/m.pre); do mod_laad "$d" $((diep + 1)); done
+  for d in $(sed -n "s/^$k //p" $T/m.dep); do mod_laad "$d" $((diep + 1)); done
+  p=$(sed -n "s/^$k //p" $T/m.pad | head -n 1)
+  if [ -n "$p" ]; then
+    [ -f "$M/$p" ] || p=${p##*/}
+    opties=$(sed -n "s/^$k //p" $T/m.opt | tr '\n' ' ')
+    if insmod "$M/$p" $opties 2>/dev/null; then
+      [ -n "$opties" ] && log "module: $k $opties"
+      echo "$k" >> $T/m.ok
+    fi
+  fi
+  for d in $(sed -n "s/^$k //p" $T/m.post); do mod_laad "$d" $((diep + 1)); done
+}
+
 laad_modules() {
-  [ -f /lib/modules/modules.load ] || return 0
+  [ -f "${MODULES_MAP:-/lib/modules}/modules.load" ] || return 0
   [ -f $T/modules-geladen ] && return 0
   touch $T/modules-geladen
+  if [ -n "$USB_VASTHOUDEN" ]; then
+    for o in /sys/bus/platform/devices/*.usb/driver_override; do
+      [ -e "$o" ] && echo none > "$o" 2>/dev/null && log "usb: controller ${o%/*} vastgehouden (profiel)"
+    done
+  fi
+  mod_bereid
   while read -r m; do
     [ -n "$m" ] || continue
-    k=/lib/modules/$m
-    [ -f "$k" ] || k=/lib/modules/${m##*/}
-    insmod "$k" 2>/dev/null
-  done < /lib/modules/modules.load
+    k=$(mod_n "$m")
+    grep -qx "$k" $T/m.blok && { log "module: $k overgeslagen (blocklist)"; continue; }
+    mod_laad "$k"
+  done < "$M/modules.load"
+  log "modules: $(wc -l < $T/m.ok 2>/dev/null || echo 0) geladen (libmodprobe-volgorde)"
   mdev -s 2>/dev/null
 }
 
