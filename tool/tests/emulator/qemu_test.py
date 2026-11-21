@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, emmc, menu, herstel, touch, android-kapot, android, tool (standaard: allemaal).
+Scenario's: origineel, linux, emmc, menu, herstel, touch, android-kapot, android, tool, tool-mtk (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -189,8 +189,10 @@ class Emulator:
     def __init__(self, a, werk, naam):
         self.a, self.werk, self.naam = a, werk, naam
         self.log = os.path.join(werk, naam + ".log")
-        self.mon = os.path.join(werk, naam + ".mon")
-        self.qmp_pad = os.path.join(werk, naam + ".qmp")
+        import tempfile
+        kort = tempfile.mkdtemp(prefix="nq")
+        self.mon = os.path.join(kort, "m")
+        self.qmp_pad = os.path.join(kort, "q")
 
     def start(self, initrd, schijf_, opslag="virtio"):
         for p in (self.log, self.mon, self.qmp_pad):
@@ -246,6 +248,12 @@ class Emulator:
         return None
 
     def stop(self):
+        try:
+            self._stop()
+        finally:
+            shutil.rmtree(os.path.dirname(self.mon), ignore_errors=True)
+
+    def _stop(self):
         if self.p.poll() is None:
             try:
                 self.m.cmd("quit")
@@ -592,6 +600,107 @@ def scenario_tool(a, werk, scherm):
         e.stop()
 
 
+def scenario_tool_mtk(a, werk, scherm):
+    """DASH01-achtig MediaTek-toestel: verbinden (nagemaakte mtkclient), back-up, installeren, opstarten,
+    terugzetten uit de back-up, opnieuw opstarten."""
+    import builtins
+    import hashlib
+    from contextlib import redirect_stdout
+    sys.path.insert(0, os.path.dirname(HIER))
+    from test_backends import NEP_MTK, schrijf_script
+    import ninho_tool.__main__ as hoofd
+    from ninho_tool import backends
+    disk = os.path.join(werk, "mtk-schijf.img")
+    maten = [("boot_a", 16), ("para", 1), ("nvdata", 1), ("md1img_a", 1), ("logo", 1), ("super", 4),
+             ("userdata", 1400)]
+    offs = gpt_schijf(disk, maten)
+    stock = os.path.join(werk, "stock-boot.img")
+    stock_boot(stock, a.module, a.busybox)
+    schrijf_op(disk, offs["boot_a"], stock)
+    with open(disk, "r+b") as f:
+        f.seek(offs["para"])
+        f.write(b"boot-recovery\0" + os.urandom(4000))
+        for p in ("nvdata", "md1img_a"):
+            f.seek(offs[p])
+            f.write(os.urandom(MB))
+    def h(naam, n=None):
+        with open(disk, "rb") as f:
+            f.seek(offs[naam])
+            return hashlib.sha256(f.read(n or dict(maten)[naam] * MB)).hexdigest()
+    voor = {p: h(p) for p in ("boot_a", "para", "nvdata", "md1img_a")}
+    tar = os.path.join(werk, "alpine-test.tar")
+    if not os.path.exists(tar):
+        alpine_tar(a.alpine, tar)
+    mtkmap = os.path.join(werk, "nep-mtkclient")
+    os.makedirs(mtkmap, exist_ok=True)
+    schrijf_script(os.path.join(mtkmap, "mtk.py"), NEP_MTK)
+    oud = dict(os.environ)
+
+    def omgeving():
+        os.environ.update({"MTKCLIENT": mtkmap, "NEP_SCHIJF": disk,
+                           "NEP_LAYOUT": ";".join("%s,%d,%d" % (n, offs[n], mb * MB) for n, mb in maten)})
+
+    def sessie(invoer, *functies):
+        omgeving()
+        it = iter(invoer)
+        orig = builtins.input
+        builtins.input = lambda _="": next(it)
+        try:
+            with redirect_stdout(io.StringIO()) as uit:
+                for fn in functies:
+                    fn()
+        finally:
+            builtins.input = orig
+            os.environ.clear()
+            os.environ.update(oud)
+        return uit.getvalue()
+
+    hoofd.WERK = os.path.join(werk, "mtkwerk")
+    hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
+    omgeving()
+    keuze = str([b.chip for b in backends.alle()].index("mediatek") + 1)
+    os.environ.clear()
+    os.environ.update(oud)
+    bmap = os.path.join(werk, "mtk-backup")
+    tekst = sessie([keuze, bmap, "n", "2", tar, "64", "n", a.busybox, "JA"],
+                   hoofd.verbinden, hoofd.maak_backup, hoofd.installeren)
+    regels = ["profiel: " + ("DASH01" if "DASH01" in tekst else "NIET herkend"),
+              "back-up: " + ("gecontroleerd" if "back-up gecontroleerd" in tekst else "MISLUKT")]
+    if "Ninho geïnstalleerd" not in tekst:
+        return False, regels + tekst.strip().splitlines()[-5:]
+    uniek_ok = h("nvdata") == voor["nvdata"] and h("md1img_a") == voor["md1img_a"]
+    with open(disk, "rb") as f:
+        f.seek(offs["para"])
+        para_ok = f.read(2048) == b"\0" * 2048
+        f.seek(offs["boot_a"])
+        bi = bootimg.BootImage(f.read(16 * MB))
+    regels.append("nvdata/md1img ongewijzigd: %s, para-BCB gewist: %s" % (uniek_ok, para_ok))
+    initrd = os.path.join(werk, "mtk.initrd")
+    with open(initrd, "wb") as f:
+        f.write(bi.ramdisk)
+    e = Emulator(a, werk, "tool-mtk")
+    e.start(initrd, disk)
+    try:
+        ok = e.wacht("NINHO-TEST: ALPINE", 300)
+        t = e.tekst()
+        regels += [r.strip()[-100:] for r in t.splitlines() if "fb is" in r or "NINHO-TEST" in r]
+    finally:
+        e.stop()
+    tekst = sessie([bmap, "JA"], hoofd.terugzetten)
+    terug_ok = "Teruggezet" in tekst and h("boot_a") == voor["boot_a"] and h("para") == voor["para"]
+    regels.append("teruggezet uit back-up (boot_a en para byte-gelijk): %s" % terug_ok)
+    with open(initrd, "wb") as f:
+        f.write(bootimg.BootImage(open(stock, "rb").read()).ramdisk)
+    e = Emulator(a, werk, "tool-mtk-terug")
+    e.start(initrd, disk)
+    try:
+        origineel = e.wacht("NINHO-TEST: STOCK INIT GESTART", 300)
+        regels.append("daarna origineel gestart: %s" % origineel)
+    finally:
+        e.stop()
+    return ok and uniek_ok and para_ok and terug_ok and origineel and "DASH01" in regels[0], regels
+
+
 def scenario_android_kapot(a, werk, scherm):
     initrd, disk = bouw(a, werk, "android-kapot", ["android", "herstel"], gsi=True, scherm=scherm)
     e = Emulator(a, werk, "android-kapot")
@@ -614,7 +723,7 @@ def main():
     p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool", "tool-mtk"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -629,6 +738,8 @@ def main():
             ok, info = scenario_menu(a, a.werk, scherm, ["down", "ret"], "NINHO-TEST: ALPINE")
         elif s == "android":
             ok, info = scenario_android_container(a, a.werk, scherm)
+        elif s == "tool-mtk":
+            ok, info = scenario_tool_mtk(a, a.werk, scherm)
         elif s == "tool":
             ok, info = scenario_tool(a, a.werk, scherm)
         elif s == "emmc":

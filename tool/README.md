@@ -102,6 +102,7 @@ python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, b
 | `touch` | Tapping a menu item selects it. |
 | `android-kapot` | A GSI without Android in it ends in recovery, not in a boot loop. |
 | `tool` | End to end: the real tool installs through its menu on a simulated Pixel 7 on slot b (fake fastboot, factory zip), the emulator boots exactly the written bytes into Linux, the tool restores the original from the zip, and the original system boots again. |
+| `tool-mtk` | End to end on a DASH01-like MediaTek device (fake mtkclient): recognised as DASH01, backup verified, install (only boot_a, userdata and the first 2 KB of para change; nvdata and modem byte-identical), Linux boots, restore from the backup makes boot_a and para byte-identical again, the original system boots. |
 | `android` | The container setup: GSI init as PID 1 in its own namespace, `/vendor` found in `super` through the liblp metadata, `/data` created on first boot and kept on the second. |
 
 Screenshots of every step are saved as PNG in the work folder.
