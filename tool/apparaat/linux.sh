@@ -20,7 +20,13 @@ if [ -z "$START" ]; then
 fi
 [ -n "$GEEN_USB" ] || usb_netwerk "Ninho Linux"
 for d in dev proc sys run tmp; do mkdir -p "/mnt/root/$d" 2>/dev/null; done
-mount --move /dev /mnt/root/dev
+if grep -q " /dev " /proc/mounts; then
+  mount --move /dev /mnt/root/dev
+else
+  mount -t tmpfs -o mode=0755,size=4m ninho-dev /mnt/root/dev
+  cp -a /dev/. /mnt/root/dev/ 2>/dev/null
+  log "linux: /dev copied ($(ls /mnt/root/dev | wc -l) entries)"
+fi
 mount --move /sys /mnt/root/sys
 mount --move /proc /mnt/root/proc
 umount -l /tmp 2>/dev/null

@@ -366,13 +366,16 @@ class Test(unittest.TestCase):
             ls = lambda pad: subprocess.run(["debugfs", "-R", "cat " + pad, img], capture_output=True).stdout
             self.assertTrue(ls("/usr/local/ninho/usb-shell.sh").startswith(b"#!/usr/local/ninho/busybox sh"))
             self.assertTrue(ls("/usr/local/ninho/busybox").startswith(b"\x7fELF"))
+            self.assertIn(b"/dev/watchdog", ls("/usr/local/ninho/waakhond.sh"))
             if soort == "busybox-init":
                 tab = ls("/etc/inittab")
                 self.assertIn(b"::sysinit:/sbin/openrc", tab)
                 self.assertIn(b"::respawn:/usr/local/ninho/usb-shell.sh", tab)
+                self.assertTrue(tab.startswith(b"::respawn:/usr/local/ninho/waakhond.sh"), "watchdog keeper first")
                 self.assertIn("busybox-init", meldingen[0])
             else:
                 self.assertIn(b"ExecStart=/usr/local/ninho/usb-shell.sh", ls("/etc/systemd/system/ninho-usb.service"))
+                self.assertIn(b"ExecStart=/usr/local/ninho/waakhond.sh", ls("/etc/systemd/system/ninho-waakhond.service"))
                 uit = subprocess.run(["debugfs", "-R", "stat /etc/systemd/system/multi-user.target.wants/ninho-usb.service",
                                       img], capture_output=True, text=True).stdout
                 self.assertIn("symlink", uit.lower())

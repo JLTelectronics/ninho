@@ -88,6 +88,10 @@ while ! $B ifconfig usb0 >/dev/null 2>&1; do
   $B sleep 1
 done
 $B ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up
+[ -e /dev/ptmx ] || $B mknod -m 666 /dev/ptmx c 5 2
+$B mkdir -p /dev/pts
+$B grep -q " /dev/pts " /proc/mounts || $B mount -t devpts devpts /dev/pts
+( while :; do $B nc -l -s 10.0.0.1 -p 2323 -e /bin/sh 2>/dev/null || $B sleep 1; done ) &
 exec $B telnetd -F -b 10.0.0.1 -l /bin/sh
 """
 
@@ -104,7 +108,49 @@ RestartSec=5
 WantedBy=multi-user.target
 """
 
+WAAKHOND = b"""#!/usr/local/ninho/busybox sh
+B=/usr/local/ninho/busybox
+[ -f /var/log/ninho-dmesg.txt ] && $B mv /var/log/ninho-dmesg.txt /var/log/ninho-dmesg.prev.txt
+NINHO_LOG=1
+for k in watchdog watchdog0; do
+  [ -c /dev/$k ] && continue
+  for s in /sys/class/misc/$k/dev /sys/class/watchdog/$k/dev; do
+    [ -f $s ] || continue
+    IFS=: read ma mi < $s && $B mknod /dev/$k c $ma $mi 2>/dev/null
+    break
+  done
+done
+for w in /dev/watchdog /dev/watchdog0; do
+  [ -c "$w" ] || continue
+  echo "ninho-linux: watchdog $w kept alive" > /dev/kmsg 2>/dev/null
+  n=0
+  while :; do
+    printf '1' > "$w" 2>/dev/null || echo "ninho-linux: watchdog write failed" > /dev/kmsg 2>/dev/null
+    n=$((n + 1))
+    if [ -n "$NINHO_LOG" ] && [ $((n % 2)) = 0 ]; then
+      $B dmesg > /var/log/ninho-dmesg.tmp 2>/dev/null && $B mv /var/log/ninho-dmesg.tmp /var/log/ninho-dmesg.txt && $B sync
+    fi
+    $B sleep 2
+  done
+done
+exec $B sleep 2147483647
+"""
+
+WAAKHOND_UNIT = b"""[Unit]
+Description=Ninho: keep the hardware watchdog alive
+DefaultDependencies=no
+
+[Service]
+ExecStart=/usr/local/ninho/waakhond.sh
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=sysinit.target
+"""
+
 INITTAB_REGEL = b"::respawn:/usr/local/ninho/usb-shell.sh\n"
+INITTAB_WAAKHOND = b"::respawn:/usr/local/ninho/waakhond.sh\n"
 
 
 def _met_usb_hulp(bron, doel, busybox):
@@ -153,14 +199,18 @@ def _met_usb_hulp(bron, doel, busybox):
 
         voeg("usr/local/ninho/busybox", bb)
         voeg("usr/local/ninho/usb-shell.sh", USB_SHELL)
+        voeg("usr/local/ninho/waakhond.sh", WAAKHOND)
         uitleg = []
         if inittab is not None or (not systemd and "sbin/init" in namen):
-            voeg("etc/inittab", (inittab or b"::sysinit:/bin/mount -a\n") + b"\n" + INITTAB_REGEL, 0o644)
+            voeg("etc/inittab", INITTAB_WAAKHOND + (inittab or b"::sysinit:/bin/mount -a\n") + b"\n" + INITTAB_REGEL, 0o644)
             uitleg.append("busybox-init (inittab)")
         if systemd:
             voeg("etc/systemd/system/ninho-usb.service", SYSTEMD_UNIT, 0o644)
             voeg("etc/systemd/system/multi-user.target.wants/ninho-usb.service",
                  link="/etc/systemd/system/ninho-usb.service")
+            voeg("etc/systemd/system/ninho-waakhond.service", WAAKHOND_UNIT, 0o644)
+            voeg("etc/systemd/system/sysinit.target.wants/ninho-waakhond.service",
+                 link="/etc/systemd/system/ninho-waakhond.service")
             uitleg.append("systemd")
     if bron.endswith(".bron.tar"):
         os.remove(bron)
