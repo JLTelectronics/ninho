@@ -7,7 +7,8 @@ from . import VERSIE, bouwen, profiel, profielhulp, schijf, taal
 from .taal import T
 
 MB = 1 << 20
-MODI = {"beide": ["android", "linux", "herstel"], "linux": ["linux", "herstel"], "android": ["android", "herstel"]}
+MODI = {"beide": ["android", "linux", "herstel"], "linux": ["linux", "herstel"], "android": ["android", "herstel"],
+        "eigen": ["origineel", "linux", "herstel"]}
 
 
 def _profiel(naam):
@@ -36,7 +37,7 @@ def main(argv):
     b.add_argument("--uit", required=True)
     b.add_argument("--profiel", default="auto", help=T("profile id (see: ninho profielen)", "profiel-id (zie: ninho profielen)"))
     b.add_argument("--modus", choices=sorted(MODI), default="beide")
-    b.add_argument("--standaard", choices=["android", "linux", "herstel"])
+    b.add_argument("--standaard", choices=["android", "linux", "herstel", "origineel"])
     b.add_argument("--timeout", type=int, default=8)
     b.add_argument("--partitie-mb", type=int, help=T("pad to this partition size", "opvullen tot deze partitiegrootte"))
 

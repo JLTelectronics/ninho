@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, linux-echt, emmc, menu, herstel, touch, touch-laat, android-kapot, android, tool, tool-mtk, tool-blok (standaard: allemaal).
+Scenario's: origineel, linux, linux-echt, emmc, menu, herstel, touch, touch-laat, eigen, android-kapot, android, tool, tool-mtk, tool-blok (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -271,8 +271,10 @@ class Emulator:
 
 
 def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=None, timeout=8, touch_max=None,
-         userdata_mb=1400, laadlijst=None, modextra=None):
+         userdata_mb=1400, laadlijst=None, modextra=None, schijf_off_mb=0):
     prof = profiel.automatisch("mediatek", [])
+    prof.schijf_offset_mb = schijf_off_mb
+    userdata_mb += schijf_off_mb
     if scherm:
         prof.breedte, prof.hoogte, prof.formaat, prof.rond = scherm[0], scherm[1], "bgra8888", False
         prof.touch_max_y = touch_max or scherm[1]
@@ -298,8 +300,9 @@ def bouw(a, werk, naam, opties, gsi=False, linux=False, scherm=None, standaard=N
             bouwen.bouw_linux(tar, linux_img, extra_mb=16)
     if gsi_img or linux_img:
         nd = os.path.join(werk, naam + "-ninho.img")
-        schijf.bouw(nd, gsi_img, linux_img, {}, userdata_grootte=userdata_mb * MB if not gsi_img else None)
-        schrijf_op(disk, offs["userdata"], nd)
+        schijf.bouw(nd, gsi_img, linux_img, {},
+                    userdata_grootte=(userdata_mb - schijf_off_mb) * MB if not gsi_img else None)
+        schrijf_op(disk, offs["userdata"] + schijf_off_mb * MB, nd)
     return initrd, disk
 
 
@@ -555,6 +558,40 @@ def scenario_touch_laat(a, werk, scherm):
         e.stop()
 
 
+def scenario_eigen(a, werk, scherm):
+    """Zoals de DASH01: Ninho-schijf ver op userdata (hier 5 GiB, dus 64-bit rekenen) en 'origineel' als
+    standaardkeuze; zonder toets start het eigen systeem, met het menu Linux van de schijf op de offset."""
+    opties = ["origineel", "linux", "herstel"]
+    regels = []
+    for keuze, toetsen, verwacht in (("origineel", [], "NINHO-TEST: STOCK INIT GESTART"),
+                                     ("linux", ["down", "ret"], "NINHO-TEST: ALPINE")):
+        naam = "eigen-" + keuze
+        initrd, disk = bouw(a, werk, naam, opties, linux=True, scherm=scherm, standaard="origineel", timeout=4,
+                            schijf_off_mb=5120)
+        e = Emulator(a, werk, naam)
+        e.start(initrd, disk, cmdline="ninho.geen_devtmpfs")
+        try:
+            if not e.wacht("ninho: menu ready", 300):
+                return False, regels + ["%s: menu verscheen niet" % keuze]
+            for t in toetsen:
+                e.m.cmd("sendkey " + t)
+                time.sleep(1.5)
+            ok = e.wacht(verwacht, 240)
+            tekst = e.tekst()
+            regels += ["%s: %s" % (keuze, r.strip()[-90:]) for r in tekst.splitlines()
+                       if "ninho: disk" in r or "ninho: choice" in r or "ninho: original" in r or "NINHO-TEST" in r][:4]
+            if not ok:
+                return False, regels + ["%s: '%s' niet gezien" % (keuze, verwacht)]
+            if "Ninho disk at 5120 MB" not in tekst:
+                return False, regels + ["kop niet op de offset gelezen"]
+        finally:
+            e.stop()
+            for f in (disk, initrd):
+                if os.path.exists(f):
+                    os.remove(f)
+    return True, regels
+
+
 def scenario_tool(a, werk, scherm):
     """De echte tool installeert via het menu op een 'Pixel 7 op slot b' (nagemaakte fastboot) en de
     emulator start daarna van precies de bytes die de tool schreef."""
@@ -657,8 +694,9 @@ def scenario_tool(a, werk, scherm):
 
 
 def scenario_tool_mtk(a, werk, scherm):
-    """DASH01-achtig MediaTek-toestel: verbinden (nagemaakte mtkclient), back-up, installeren, opstarten,
-    terugzetten uit de back-up, opnieuw opstarten."""
+    """DASH01 met DASH-PURE (nagemaakte mtkclient): verbinden, back-up (met het autostart-pakket), installeren
+    als 'Linux + Android (DASH-PURE)' met een GSI, opstarten (standaard het eigen systeem), terugzetten, opnieuw
+    opstarten. De Android-/data op 4 GiB mag nooit veranderen."""
     import builtins
     import hashlib
     from contextlib import redirect_stdout
@@ -668,7 +706,7 @@ def scenario_tool_mtk(a, werk, scherm):
     from ninho_tool import backends
     disk = os.path.join(werk, "mtk-schijf.img")
     maten = [("boot_a", 16), ("para", 1), ("nvdata", 1), ("md1img_a", 1), ("logo", 1), ("super", 4),
-             ("userdata", 1400)]
+             ("userdata", 24576 + 1400)]   # sparse; Ninho-schijf op 24 GiB (DASH01-profiel)
     offs = gpt_schijf(disk, maten)
     stock = os.path.join(werk, "stock-boot.img")
     stock_boot(stock, a.module, a.busybox)
@@ -679,6 +717,17 @@ def scenario_tool_mtk(a, werk, scherm):
         for p in ("nvdata", "md1img_a"):
             f.seek(offs[p])
             f.write(os.urandom(MB))
+        pakket = b"autostart-tar.gz" * 4000
+        kop = b"DPAUTO01\n%d\n%s\n" % (len(pakket), hashlib.md5(pakket).hexdigest().encode())
+        f.seek(offs["userdata"] + 917504 * 4096)
+        f.write(kop + b"\0" * (4096 - len(kop)) + pakket)
+        f.seek(offs["userdata"] + (4 << 30))
+        f.write(b"ANDROID-DATA-BLIJFT")
+
+    def gebied(off, n):
+        with open(disk, "rb") as f:
+            f.seek(offs["userdata"] + off)
+            return f.read(n)
     def h(naam, n=None):
         with open(disk, "rb") as f:
             f.seek(offs[naam])
@@ -712,6 +761,8 @@ def scenario_tool_mtk(a, werk, scherm):
         return uit.getvalue()
 
     hoofd.WERK = os.path.join(werk, "mtkwerk")
+    shutil.rmtree(hoofd.WERK, ignore_errors=True)   # schone start: geen preloader van een vorige run
+    shutil.rmtree(os.path.join(werk, "mtk-backup"), ignore_errors=True)
     hoofd.S.backend = hoofd.S.prof = hoofd.S.backupmap = None
     omgeving()
     keuze = str([b.chip for b in backends.alle()].index("mediatek") + 1)
@@ -719,7 +770,9 @@ def scenario_tool_mtk(a, werk, scherm):
     os.environ.update(oud)
     bmap = os.path.join(werk, "mtk-backup")
     os.environ["NEP_MTK_PRELOADER_NODIG"] = "1"
-    tekst = sessie([keuze, "j", bmap, "n", "2", "n", a.busybox, "n", tar, "64", "JA"],
+    gsi_img = os.path.join(werk, "gsi-nep.img")
+    subprocess.run(["mke2fs", "-q", "-t", "ext4", gsi_img, "8M"], check=True)
+    tekst = sessie([keuze, "j", bmap, "n", "j", "4", "n", a.busybox, "n", tar, "64", gsi_img, "", "JA"],
                    hoofd.verbinden, hoofd.maak_backup, hoofd.installeren)
     os.environ.pop("NEP_MTK_PRELOADER_NODIG", None)
     regels = ["preloader: " + ("gelezen" if "preloader bewaard" in tekst else "NIET gelezen"),
@@ -734,20 +787,33 @@ def scenario_tool_mtk(a, werk, scherm):
         f.seek(offs["boot_a"])
         bi = bootimg.BootImage(f.read(16 * MB))
     regels.append("nvdata/md1img ongewijzigd: %s, para-BCB gewist: %s" % (uniek_ok, para_ok))
+    auto_bewaard = os.path.isfile(os.path.join(bmap, "eigen", "autostart.img"))
+    gsi_ok = gebied(1080, 2) == b"\x53\xef"
+    auto_ok = gebied(917504 * 4096, 8) == b"DPAUTO01"
+    data_ok = gebied(4 << 30, 19) == b"ANDROID-DATA-BLIJFT"
+    schijf_ok = gebied(24 << 30, 7) == b"NINHO1\n"
+    regels.append("autostart bewaard: %s; GSI op 0: %s, pakket: %s, /data: %s, Ninho-schijf op 24 GiB: %s"
+                  % (auto_bewaard, gsi_ok, auto_ok, data_ok, schijf_ok))
+    uniek_ok = uniek_ok and auto_bewaard and gsi_ok and auto_ok and data_ok and schijf_ok
     initrd = os.path.join(werk, "mtk.initrd")
     with open(initrd, "wb") as f:
         f.write(bi.ramdisk)
     e = Emulator(a, werk, "tool-mtk")
     e.start(initrd, disk)
     try:
-        ok = e.wacht("NINHO-TEST: ALPINE", 300)
+        ok = e.wacht("NINHO-TEST: STOCK INIT GESTART", 300)   # standaard: het eigen systeem
         t = e.tekst()
-        regels += [r.strip()[-100:] for r in t.splitlines() if "fb is" in r or "NINHO-TEST" in r]
+        regels += [r.strip()[-100:] for r in t.splitlines() if "ninho: disk" in r or "ninho: choice" in r
+                   or "NINHO-TEST" in r]
     finally:
         e.stop()
     tekst = sessie([bmap, "JA"], hoofd.terugzetten)
     terug_ok = "Teruggezet" in tekst and h("boot_a") == voor["boot_a"] and h("para") == voor["para"]
-    regels.append("teruggezet uit back-up (boot_a en para byte-gelijk): %s" % terug_ok)
+    na = (gebied(1080, 2) == b"\x53\xef", gebied(917504 * 4096, 8) == b"DPAUTO01",
+          gebied(4 << 30, 19) == b"ANDROID-DATA-BLIJFT", gebied(24 << 30, 7) == b"\0" * 7)
+    regels.append("teruggezet uit back-up (boot_a en para byte-gelijk): %s; daarna GSI, pakket, /data intact en "
+                  "Ninho-schijf gewist: %s" % (terug_ok, all(na)))
+    terug_ok = terug_ok and all(na)
     with open(initrd, "wb") as f:
         f.write(bootimg.BootImage(open(stock, "rb").read()).ramdisk)
     e = Emulator(a, werk, "tool-mtk-terug")
@@ -910,7 +976,7 @@ def main():
     p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "touch-laat", "dash", "android-kapot", "android", "tool", "tool-mtk", "tool-blok"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "touch-laat", "eigen", "dash", "android-kapot", "android", "tool", "tool-mtk", "tool-blok"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -939,6 +1005,8 @@ def main():
             ok, info = scenario_emmc(a, a.werk, scherm)
         elif s == "touch":
             ok, info = scenario_touch(a, a.werk, scherm)
+        elif s == "eigen":
+            ok, info = scenario_eigen(a, a.werk, scherm)
         elif s == "touch-laat":
             ok, info = scenario_touch_laat(a, a.werk, scherm)
         elif s == "android-kapot":

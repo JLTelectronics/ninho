@@ -112,13 +112,37 @@ class Blok(Backend):
                         rest -= len(b)
         return True
 
-    def _schrijf(self, paren):
-        with open(self.pad, "r+b") as f:
-            for naam, bron in paren:
+    kan_offset = True
+
+    def _lees_gebieden(self, paren, gebieden):
+        if paren and not self.lees(paren):
+            return False
+        with open(self.pad, "rb") as f:
+            for naam, doel, off, lengte in gebieden:
                 p = self._zoek(naam)
-                if os.path.getsize(bron) > p.grootte:
+                if off + lengte > p.grootte:
+                    raise RuntimeError(T("area outside partition %s", "gebied buiten partitie %s") % naam)
+                f.seek(p.start + off)
+                with open(doel, "wb") as d:
+                    rest = lengte
+                    while rest:
+                        b = f.read(min(rest, 4 << 20))
+                        if not b:
+                            break
+                        d.write(b)
+                        rest -= len(b)
+        return True
+
+    def _schrijf(self, paren):
+        return self._schrijf_offset([(n, b, 0) for n, b in paren])
+
+    def _schrijf_offset(self, drietallen):
+        with open(self.pad, "r+b") as f:
+            for naam, bron, off in drietallen:
+                p = self._zoek(naam)
+                if off + os.path.getsize(bron) > p.grootte:
                     raise RuntimeError(T("%s is larger than partition %s", "%s is groter dan partitie %s") % (bron, naam))
-                f.seek(p.start)
+                f.seek(p.start + off)
                 with open(bron, "rb") as b:
                     while True:
                         stuk = b.read(4 << 20)

@@ -163,11 +163,19 @@ lp_vind() {
   return 1
 }
 
+# De Ninho-schijf staat op userdata op SCHIJF_OFF (bytes, uit het profiel; standaard 0). De posities in
+# de kop zijn relatief aan het begin van de schijf; hier worden ze absoluut binnen userdata.
 lees_kop() {
-  dd if="$1" bs=4096 count=1 2>/dev/null | tr -d '\000' > $T/kop
+  o=${SCHIJF_OFF:-0}
+  dd if="$1" bs=4096 skip=$((o / 4096)) count=1 2>/dev/null | tr -d '\000' > $T/kop
   [ "$(head -n 1 $T/kop)" = "NINHO1" ] || return 1
-  grep -E '^[A-Z][A-Z0-9_]*=[A-Za-z0-9_./-]*$' $T/kop > $T/kop.sh
+  grep -E '^[A-Z][A-Z0-9_]*=[A-Za-z0-9_./-]*$' $T/kop | grep -v '^SCHIJF_OFF=' > $T/kop.sh
   . $T/kop.sh
+  for k in ANDROID_OFF LINUX_OFF DATA_OFF; do
+    eval "v=\$$k"
+    [ -n "$v" ] && eval "$k=$((v + o))"
+  done
+  [ "$o" = 0 ] || log "disk: Ninho disk at $((o >> 20)) MB on userdata"
   return 0
 }
 

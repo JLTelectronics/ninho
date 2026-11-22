@@ -22,6 +22,7 @@ def parse_gpt(tekst):
 class MediaTek(Backend):
     naam = "MediaTek (BROM, mtkclient)"
     chip = "mediatek"
+    kan_offset = True
 
     @property
     def uitleg_verbinden(self):
@@ -82,6 +83,7 @@ class MediaTek(Backend):
         lijst = parse_gpt(uit)
         if code != 0 or not lijst:
             raise RuntimeError(T("reading the partition table failed:\n", "partitietabel lezen mislukt:\n") + uit[-800:])
+        self._gpt = lijst
         return lijst
 
     def lees(self, paren):
@@ -95,3 +97,63 @@ class MediaTek(Backend):
         bestanden = ",".join(os.path.abspath(b) for _, b in paren)
         cmd, cwd = self._cmd(["w", namen, bestanden])
         return draai(cmd, cwd)[0] == 0
+
+    def _multi(self, opdrachten):
+        cmd, cwd = self._cmd(["multi", ";".join(opdrachten)])
+        if cmd is None:
+            return False, ""
+        # --preloader moet voor 'multi' staan (de deelopdrachten lezen hem anders niet)
+        v = self._voor()
+        if v:
+            i = cmd.index("multi")
+            cmd = cmd[:i] + v + [c for c in cmd[i:] if c not in v]
+        code, uit = draai(cmd, cwd, live=False)
+        return code == 0 and "Failed" not in uit, uit
+
+    @staticmethod
+    def _pad(p):
+        p = os.path.abspath(p)
+        if " " in p or ";" in p:
+            raise RuntimeError(T("path must not contain spaces or ';': ", "pad mag geen spaties of ';' bevatten: ") + p)
+        return p
+
+    def _lees_gebieden(self, paren, gebieden):
+        tabel = {p.naam: p for p in (getattr(self, "_gpt", None) or self.partities())}
+        opdrachten = []
+        if paren:
+            opdrachten.append("r %s %s" % (",".join(n for n, _ in paren), ",".join(self._pad(b) for _, b in paren)))
+        for naam, doel, off, lengte in gebieden:
+            p = tabel.get(naam)
+            if p is None or off + lengte > p.grootte:
+                raise RuntimeError(T("area outside partition %s", "gebied buiten partitie %s") % naam)
+            opdrachten.append("ro 0x%x 0x%x %s" % (p.start + off, lengte, self._pad(doel)))
+        ok, uit = self._multi(opdrachten)
+        if not ok or not all(os.path.isfile(d) for _, d in paren) or not all(os.path.isfile(g[1]) for g in gebieden):
+            print(uit[-1500:])
+            return False
+        return True
+
+    def _schrijf_offset(self, drietallen):
+        """Alles in een mtkclient-sessie (een BROM-ronde): 'w' voor hele partities, 'wo' met een absoluut
+        flash-adres (partitiestart + offset) voor een bestand binnen een partitie."""
+        # de tabel van het verbinden hergebruiken: elke mtkclient-aanroep kost een BROM-ronde
+        tabel = {p.naam: p for p in (getattr(self, "_gpt", None) or self.partities())}
+        opdrachten = []
+        for naam, bestand, off in drietallen:
+            bestand = self._pad(bestand)
+            p = tabel.get(naam)
+            if p is None:
+                raise RuntimeError(T("partition %s not found", "partitie %s niet gevonden") % naam)
+            grootte = os.path.getsize(bestand)
+            if off + grootte > p.grootte:
+                raise RuntimeError(T("%s does not fit in %s at offset %d MB", "%s past niet in %s op offset %d MB")
+                                   % (os.path.basename(bestand), naam, off >> 20))
+            if off:
+                opdrachten.append("wo 0x%x 0x%x %s" % (p.start + off, grootte, bestand))
+            else:
+                opdrachten.append("w %s %s" % (naam, bestand))
+        ok, uit = self._multi(opdrachten)
+        if not ok or uit.count("Wrote ") < len(opdrachten):
+            print(uit[-1500:])
+            return False
+        return True

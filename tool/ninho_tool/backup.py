@@ -5,7 +5,7 @@ import os
 import shutil
 import time
 
-from . import profiel, ui
+from . import eigen, profiel, ui
 from .taal import T
 
 MANIFEST = "MANIFEST.sha256"
@@ -20,13 +20,27 @@ def sha256(pad, blok=1 << 20):
     return h.hexdigest()
 
 
-def maak(backend, prof, map_, partities, met_userdata=False):
+def maak(backend, prof, map_, partities, met_userdata=False, met_eigen=False):
+    """met_eigen: ook de onderdelen van het eigen systeem van het toestel bewaren (profiel 'eigen_systeem'),
+    in dezelfde sessie."""
     os.makedirs(map_, exist_ok=True)
     lijst = [p for p in partities if met_userdata or p.naam != "userdata"]
     paren = [(p.naam, os.path.join(map_, p.naam + ".img")) for p in lijst]
-    ui.bezig(T("reading %d partitions (%s)", "%d partities lezen (%s)") % (len(paren), ui.mb(sum(p.grootte for p in lijst))))
-    if not backend.lees(paren):
+    delen = [o for o in eigen.onderdelen(prof) if o.bewaar] if met_eigen and not met_userdata else []
+    gebieden = []
+    if delen:
+        os.makedirs(os.path.join(map_, "eigen"), exist_ok=True)
+        gebieden = [(o.partitie, os.path.join(map_, "eigen", o.id + ".img"), o.offset, o.bewaar) for o in delen]
+    ui.bezig(T("reading %d partitions (%s)", "%d partities lezen (%s)") % (len(paren), ui.mb(
+        sum(p.grootte for p in lijst) + sum(g[3] for g in gebieden))))
+    if not backend.lees_met_gebieden(paren, gebieden):
         raise RuntimeError(T("reading failed", "uitlezen mislukt"))
+    for o, g in zip(delen, gebieden):
+        info = eigen.na_uitlezen(o, g[1])
+        if info:
+            ui.ok("%s: %s" % (o.naam, info))
+        else:
+            ui.info(T("%s: not found on the device", "%s: niet gevonden op het toestel") % o.naam)
     uniek = os.path.join(map_, "uniek")
     os.makedirs(uniek, exist_ok=True)
     for naam, pad in paren:

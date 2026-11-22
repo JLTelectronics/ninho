@@ -67,9 +67,12 @@ import os, sys
 layout = [(n, int(s), int(g)) for n, s, g in (x.split(",") for x in os.environ["NEP_LAYOUT"].split(";"))]
 schijf = os.environ["NEP_SCHIJF"]
 args = sys.argv[1:]
-if args[:1] == ["--preloader"]:
-    args = args[2:]
 pl = None
+if args[:1] == ["--preloader"]:
+    # echte mtkclient: voor een gewone opdracht genegeerd (de subparser zet hem op None), voor 'multi' gebruikt
+    if args[2:3] == ["multi"]:
+        pl = args[1]
+    args = args[2:]
 if "--preloader" in args:
     i = args.index("--preloader")
     pl = args[i + 1]
@@ -85,19 +88,42 @@ if cmd == "printgpt":
     print("GPT Table:\n-------------")
     for n, s, g in layout:
         print("%s:%sOffset 0x%016x, Length 0x%016x, Flags 0x00000000, UUID x, Type EFI_BASIC_DATA" % (n, " " * (20 - len(n)), s, g))
-elif cmd in ("r", "w"):
-    namen, bestanden = sys.argv[2].split(","), sys.argv[3].split(",")
-    for naam, pad in zip(namen, bestanden):
-        n, s, g = next(x for x in layout if x[0] == naam)
-        with open(schijf, "r+b") as d:
-            d.seek(s)
-            if cmd == "r":
-                open(pad, "wb").write(d.read(g))
-            else:
-                data = open(pad, "rb").read()
-                if len(data) > g:
-                    sys.exit("te groot")
+else:
+    def doe(argv):
+        cmd = argv[0]
+        if cmd in ("r", "w"):
+            namen, bestanden = argv[1].split(","), argv[2].split(",")
+            for naam, pad in zip(namen, bestanden):
+                n, s, g = next(x for x in layout if x[0] == naam)
+                with open(schijf, "r+b") as d:
+                    d.seek(s)
+                    if cmd == "r":
+                        open(pad, "wb").write(d.read(g))
+                    else:
+                        data = open(pad, "rb").read()
+                        if len(data) > g:
+                            sys.exit("te groot")
+                        d.write(data)
+                        print("Wrote %s to sector %d" % (pad, s // 512))
+        elif cmd == "ro":
+            start, lengte, pad = int(argv[1], 0), int(argv[2], 0), argv[3]
+            with open(schijf, "rb") as d:
+                d.seek(start)
+                open(pad, "wb").write(d.read(lengte))
+            print("Dumped offset %s with length %s as %s." % (hex(start), hex(lengte), pad))
+        elif cmd == "wo":
+            start, lengte, pad = int(argv[1], 0), int(argv[2], 0), argv[3]
+            data = open(pad, "rb").read()[:lengte]
+            with open(schijf, "r+b") as d:
+                d.seek(start)
                 d.write(data)
+            print("Wrote %s to offset %s with length %s." % (pad, hex(start), hex(lengte)))
+        open(schijf + ".log", "a").write(" ".join(argv) + "\n")
+    if cmd == "multi":
+        for deel in sys.argv[2].split(";"):
+            doe(deel.split(" "))
+    else:
+        doe(sys.argv[1:])
 '''
 
 NEP_RK = r'''
@@ -176,6 +202,27 @@ class TestMediaTek(Basis):
             b.schrijf([("nvdata", nieuw)])
         self.assertEqual(self.stuk("nvdata"), nv)
 
+
+    def test_offset_in_een_sessie(self):
+        """Ninho-schijf op een offset binnen userdata, samen met boot_a in een mtkclient-sessie (een BROM-ronde)."""
+        b = mediatek.MediaTek()
+        b.partities()
+        ud = next(x for x in self.layout if x[0] == "userdata")
+        voor = self.stuk("userdata")[:4096]
+        boot = self.leeg_bestand("boot.img", b"BOOT" * 100)
+        schijf_ = self.leeg_bestand("ninho-schijf.img", b"NINHO1\n" + b"x" * 5000)
+        off = ud[2] // 2
+        self.assertTrue(b.schrijf([("boot_a", boot), ("userdata", schijf_, off)]))
+        self.assertTrue(self.stuk("boot_a").startswith(b"BOOT" * 100))
+        self.assertEqual(self.stuk("userdata")[:4096], voor, "begin van userdata aangeraakt")
+        self.assertEqual(self.stuk("userdata")[off:off + 7], b"NINHO1\n")
+        log = open(self.schijf + ".log").read().splitlines()
+        self.assertEqual(len(log), 2, "verwacht een sessie met twee opdrachten")
+        self.assertTrue(log[1].startswith("wo 0x%x " % (ud[1] + off)))
+        with self.assertRaises(RuntimeError):   # past niet meer in userdata
+            b.schrijf([("userdata", schijf_, ud[2] - 100)])
+        with self.assertRaises(backends.GeweigerdFout):
+            b.schrijf([("nvdata", schijf_, 4096)])
 
     def test_preloader(self):
         os.environ["NEP_MTK_PRELOADER_NODIG"] = "1"

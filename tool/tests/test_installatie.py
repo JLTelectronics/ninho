@@ -21,6 +21,15 @@ from ninho_tool import backends, bootimg, bouwen, cpio, lpmeta, schijf  # noqa: 
 import ninho_tool.__main__ as hoofd  # noqa: E402
 
 MB = 1 << 20
+OFF = 24 << 30   # schijf_offset_mb van het DASH01-profiel
+AUTO_OFF = 917504 * 4096   # DASH-PURE-autostart-pakket op userdata
+DATA_OFF = 4 << 30         # DASH-PURE Android-/data
+PAKKET = b"tar.gz-inhoud van het autostart-pakket" * 50
+
+
+def dpauto(inhoud):
+    kop = b"DPAUTO01\n%d\n%s\n" % (len(inhoud), hashlib.md5(inhoud).hexdigest().encode())
+    return kop + b"\0" * (4096 - len(kop)) + inhoud
 
 
 def super_img(pad, grootte):
@@ -58,12 +67,26 @@ class NepToestel(backends.Backend):
             shutil.copyfile(os.path.join(self.map, naam), doel)
         return True
 
+    kan_offset = True
+
+    def _lees_gebieden(self, paren, gebieden):
+        self.lees(paren)
+        for naam, doel, off, lengte in gebieden:
+            with open(os.path.join(self.map, naam), "rb") as b, open(doel, "wb") as d:
+                b.seek(off)
+                d.write(b.read(lengte))
+        return True
+
     def _schrijf(self, paren):
-        for naam, bron in paren:
+        return self._schrijf_offset([(n, b, 0) for n, b in paren])
+
+    def _schrijf_offset(self, drietallen):
+        for naam, bron, off in drietallen:
             doel = os.path.join(self.map, naam)
-            if os.path.getsize(bron) > os.path.getsize(doel):
+            if off + os.path.getsize(bron) > os.path.getsize(doel):
                 raise RuntimeError("te groot voor " + naam)
             with open(bron, "rb") as b, open(doel, "r+b") as d:
+                d.seek(off)
                 shutil.copyfileobj(b, d)
         return True
 
@@ -89,7 +112,11 @@ class Installatie(unittest.TestCase):
         super_img(os.path.join(self.dev, "super"), 8 * MB)
         with open(os.path.join(self.dev, "userdata"), "wb") as f:
             f.write(b"OUD-ANDROID-DATA" * 100)
-            f.truncate(3 << 30)
+            f.truncate((24 << 30) + (3 << 30))   # sparse; DASH01-profiel: Ninho-schijf op 24 GiB
+            f.seek(AUTO_OFF)
+            f.write(dpauto(PAKKET))
+            f.seek(DATA_OFF)
+            f.write(b"ANDROID-DATA-BLIJFT" * 10)
         self.toestel = NepToestel(self.dev, ["boot_a", "para", "nvdata", "md1img_a", "logo", "super", "userdata"])
         self.nv = h(os.path.join(self.dev, "nvdata"))
         self.md = h(os.path.join(self.dev, "md1img_a"))
@@ -130,7 +157,9 @@ class Installatie(unittest.TestCase):
         uit = self.sessie(["1"], hoofd.verbinden)
         self.assertIn("DASH01", uit)
         bmap = os.path.join(self.t, "backup")
-        self.sessie([bmap, "n"], hoofd.maak_backup)
+        self.sessie([bmap, "n", "j"], hoofd.maak_backup)
+        self.assertTrue(os.path.isfile(os.path.join(bmap, "eigen", "autostart.img")), "autostart niet bewaard")
+        self.assertEqual(os.path.getsize(os.path.join(bmap, "eigen", "autostart.img")), 4096 + len(PAKKET))
         self.assertEqual(hoofd.S.backupmap, bmap)
         self.assertTrue(os.path.isfile(os.path.join(bmap, "uniek", "nvdata.img")))
 
@@ -147,13 +176,15 @@ class Installatie(unittest.TestCase):
         namen = {e.naam for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
         self.assertTrue({"init", "init.stock", "ninho/busybox", "ninho/ninho.conf"} <= namen)
         with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            self.assertEqual(f.read(16), b"OUD-ANDROID-DATA", "begin van userdata (eigen systeem) is aangeraakt!")
+            f.seek(OFF)
             kop = schijf.lees_kop(f.read(4096))
         self.assertNotIn("VENDOR_OFF", kop, "vendor zoekt het toestel zelf op in super")
         self.assertIn("ANDROID_OFF", kop)
         self.assertIn("LINUX_OFF", kop)
         self.assertGreaterEqual(int(kop["DATA_LEN"]), 1 << 30)
         with open(os.path.join(self.dev, "userdata"), "rb") as f:
-            f.seek(int(kop["LINUX_OFF"]) + 1080)
+            f.seek(OFF + int(kop["LINUX_OFF"]) + 1080)
             self.assertEqual(f.read(2), b"\x53\xef")
 
         uit = self.sessie([bmap, "JA"], hoofd.terugzetten)
@@ -162,7 +193,73 @@ class Installatie(unittest.TestCase):
         self.assertEqual(h(os.path.join(self.dev, "para")), self.para_orig)
         self.assertEqual(h(os.path.join(self.dev, "nvdata")), self.nv)
         with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            self.assertEqual(f.read(16), b"OUD-ANDROID-DATA", "terugzetten wiste het begin van userdata")
+            f.seek(OFF)
             self.assertEqual(f.read(16 * MB), b"\0" * (16 * MB))
+
+    def test_eigen_systeem_en_linux(self):
+        """DASH01: 'Linux + Android (DASH-PURE)' start standaard het eigen /init van het toestel."""
+        self.sessie(["1"], hoofd.verbinden)
+        self.sessie([os.path.join(self.t, "backup"), "n", "n"], hoofd.maak_backup)
+        uit = self.sessie(["4", "n", os.path.join(self.t, "bb"), "n", self.tar, "64", "", "", "JA"],
+                          hoofd.installeren)
+        self.assertIn("Ninho geïnstalleerd", uit, uit)
+        self.assertIn("op 24 GiB", uit)
+        with open(os.path.join(self.dev, "boot_a"), "rb") as f:
+            bi = bootimg.BootImage(f.read())
+        entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        conf = entries["ninho/ninho.conf"].data.decode()
+        self.assertIn('OPTIES="origineel linux herstel"', conf)
+        self.assertIn('STANDAARD="origineel"', conf)
+        self.assertIn('SCHIJF_OFF="%d"' % OFF, conf)
+        self.assertIn("ninho/scherm/start_origineel.gz", entries)
+        with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            self.assertEqual(f.read(16), b"OUD-ANDROID-DATA")
+            f.seek(OFF)
+            kop = schijf.lees_kop(f.read(4096))
+        self.assertIn("LINUX_OFF", kop)
+        self.assertNotIn("ANDROID_OFF", kop)
+
+    def test_dash_pure_volledig(self):
+        """DASH-PURE via Ninho: GSI op 0 en autostart-pakket op 3,5 GiB in dezelfde sessie, /data blijft."""
+        self.sessie(["1"], hoofd.verbinden)
+        bmap = os.path.join(self.t, "backup")
+        self.sessie([bmap, "n", "j"], hoofd.maak_backup)
+        nieuw_pakket = os.path.join(self.t, "nieuw-auto.img")
+        with open(nieuw_pakket, "wb") as f:
+            f.write(dpauto(b"nieuwe versie" * 100))
+        uit = self.sessie(["4", "n", os.path.join(self.t, "bb"), "n", self.tar, "64",
+                           os.path.join(self.t, "gsi.img"), nieuw_pakket, "JA"], hoofd.installeren)
+        self.assertIn("Ninho geïnstalleerd", uit, uit)
+        self.assertIn("Android-/data", uit)
+        ud = os.path.join(self.dev, "userdata")
+        with open(ud, "rb") as f:
+            self.assertEqual(f.read(4096)[1080:1082], b"\x53\xef", "GSI niet op het begin van userdata")
+            f.seek(AUTO_OFF)
+            self.assertEqual(f.read(4096 + 1300), dpauto(b"nieuwe versie" * 100)[:4096 + 1300])
+            f.seek(DATA_OFF)
+            self.assertEqual(f.read(19), b"ANDROID-DATA-BLIJFT", "Android-/data aangeraakt!")
+            f.seek(OFF)
+            self.assertEqual(f.read(7), b"NINHO1\n")
+
+    def test_dash_pure_controles(self):
+        """Een kapot autostart-pakket of een niet-ext4 GSI wordt geweigerd, er wordt niets geschreven."""
+        self.sessie(["1"], hoofd.verbinden)
+        self.sessie([os.path.join(self.t, "backup"), "n", "n"], hoofd.maak_backup)
+        kapot = os.path.join(self.t, "kapot.img")
+        with open(kapot, "wb") as f:
+            f.write(dpauto(PAKKET)[:4096] + b"X" * len(PAKKET))   # juiste lengte, verkeerde inhoud
+        uit = self.sessie(["4", "n", os.path.join(self.t, "bb"), "n", self.tar, "64", "", kapot], hoofd.installeren)
+        self.assertIn("controlegetal klopt niet", uit)
+        self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)
+        geen_ext4 = os.path.join(self.t, "geen.img")
+        with open(geen_ext4, "wb") as f:
+            f.write(b"x" * 8192)
+        uit = self.sessie(["4", "n", os.path.join(self.t, "bb"), "n", self.tar, "64", geen_ext4], hoofd.installeren)
+        self.assertNotIn("Ninho geïnstalleerd", uit)
+        self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)
+        with open(os.path.join(self.dev, "userdata"), "rb") as f:
+            self.assertEqual(f.read(16), b"OUD-ANDROID-DATA")
 
     def test_engels(self):
         os.environ["NINHO_LANG"] = "en"
@@ -171,7 +268,7 @@ class Installatie(unittest.TestCase):
             self.assertIn("partitions found", uit)
             self.assertIn("DASH01 (MT6771, round 480x480)", uit)
             self.assertIn("Linux: works with the original boot_a", uit)
-            self.sessie([os.path.join(self.t, "backup"), "n"], hoofd.maak_backup)
+            self.sessie([os.path.join(self.t, "backup"), "n", "n"], hoofd.maak_backup)
             uit = self.sessie(["2", "n", os.path.join(self.t, "bb"), "n", self.tar, "64", "JA"], hoofd.installeren)
             self.assertIn("Dry run: this will be written", uit)
             self.assertIn("nothing written", uit, "JA mag in het Engels niet als bevestiging tellen")
@@ -195,7 +292,7 @@ class Installatie(unittest.TestCase):
 
     def test_geen_bevestiging_niets_geschreven(self):
         self.sessie(["1"], hoofd.verbinden)
-        self.sessie([os.path.join(self.t, "backup"), "n"], hoofd.maak_backup)
+        self.sessie([os.path.join(self.t, "backup"), "n", "n"], hoofd.maak_backup)
         uit = self.sessie(["2", "n", os.path.join(self.t, "bb"), "n", self.tar, "64", "nee"], hoofd.installeren)
         self.assertIn("niets geschreven", uit)
         self.assertEqual(h(os.path.join(self.dev, "boot_a")), self.boot_orig)

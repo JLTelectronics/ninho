@@ -209,8 +209,15 @@ class Test(unittest.TestCase):
         self.assertIn('OPTIES="android linux herstel"', tekst)
         self.assertIn("VAK_2=", tekst)
         self.assertEqual(conf["SCHERM_BPP"], 32)
-        with self.assertRaises(ValueError):
-            bouwen.bouw_boot(self.p("uit.img"), self.p("x.img"), self.p("bb"), prof, ["linux", "herstel"])
+        # Opnieuw bouwen vanaf een image met Ninho: de oude Ninho gaat eruit, het originele init blijft over.
+        bouwen.bouw_boot(self.p("uit.img"), self.p("x.img"), self.p("bb"), prof, ["linux", "herstel"])
+        opnieuw = cpio.lees(bootimg.uitpakken(bootimg.BootImage(open(self.p("x.img"), "rb").read()).ramdisk)[0])
+        namen = [e.naam for e in opnieuw]
+        self.assertEqual(len(namen), len(set(namen)), "dubbele cpio-ingangen")
+        e2 = {e.naam: e for e in opnieuw}
+        self.assertEqual(e2["init.stock"].data, b"#!stock-init")
+        self.assertIn('OPTIES="linux herstel"', e2["ninho/ninho.conf"].data.decode())
+        self.assertNotIn("ninho/scherm/start_android.gz", e2, "oude Ninho-bestanden achtergebleven")
 
     def test_boot_uit_firmware(self):
         import zipfile
@@ -272,8 +279,8 @@ class Test(unittest.TestCase):
         entries = {e.naam for e in cpio.lees(bootimg.uitpakken(bootimg.BootImage(
             open(self.p("n.img"), "rb").read()).ramdisk)[0])}
         self.assertIn("ninho/ninho.conf", entries)
-        with self.assertRaises(SystemExit):
-            cli.main(["bouw-boot", "--bron", self.p("n.img"), "--busybox", self.p("bb"), "--uit", self.p("x.img")])
+        self.assertEqual(cli.main(["bouw-boot", "--bron", self.p("n.img"), "--busybox", self.p("bb"),
+                                   "--uit", self.p("x.img")]), 0)   # bijwerken vanaf een image met Ninho
         with open(self.p("g"), "wb") as f:
             f.write(b"G" * 1000)
         self.assertEqual(cli.main(["schijf", "--uit", self.p("d.img"), "--linux", self.p("g")]), 0)

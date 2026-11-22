@@ -13,13 +13,16 @@ from .taal import T
 HIER = os.path.dirname(os.path.abspath(__file__))
 APPARAAT = os.path.join(os.path.dirname(HIER), "apparaat")
 
-def labels():
-    return {"linux": "Linux", "android": "Android (GSI)", "herstel": T("Recovery (USB)", "Herstel (USB)")}
+def labels(prof=None):
+    eigen = (getattr(prof, "origineel", "") if prof else "") or T("Original system", "Origineel systeem")
+    return {"linux": "Linux", "android": "Android (GSI)", "herstel": T("Recovery (USB)", "Herstel (USB)"),
+            "origineel": eigen}
 
 
-def starttekst(o):
+def starttekst(o, prof=None):
     return {"linux": T("Starting Linux...", "Linux start..."), "android": T("Starting Android...", "Android start..."),
-            "herstel": T("Recovery mode", "Herstelmodus")}[o]
+            "herstel": T("Recovery mode", "Herstelmodus"),
+            "origineel": T("Starting %s...", "%s start...") % labels(prof)["origineel"]}[o]
 
 
 
@@ -363,7 +366,7 @@ def _schermen(prof, opties):
         return {}, {}
     w, h, fmt = prof.breedte, prof.hoogte, prof.formaat
     beelden, conf = {}, {}
-    namen = [labels()[o] for o in opties]
+    namen = [labels(prof)[o] for o in opties]
     voet = T("vol +/- to choose, power to start", "vol +/- kiezen, power starten")
     for i in range(len(opties)):
         c, vakken = scherm.menu(w, h, namen, i, prof.rond, voet=voet)
@@ -372,7 +375,7 @@ def _schermen(prof, opties):
             for n, (y0, y1) in enumerate(vakken):
                 conf["VAK_%d" % n] = "%d %d" % (y0, y1)
     for o in opties:
-        beelden["start_" + o] = scherm.melding(w, h, starttekst(o), T("press a button for the menu",
+        beelden["start_" + o] = scherm.melding(w, h, starttekst(o, prof), T("press a button for the menu",
                                                                      "druk een knop voor het menu"), prof.rond).naar(fmt)
     beelden["herstel"] = scherm.melding(w, h, starttekst("herstel"), "telnet 10.0.0.1 via USB", prof.rond).naar(fmt)
     conf.update({"SCHERM_W": w, "SCHERM_H": h, "SCHERM_BPP": 16 if fmt == "rgb565" else 32,
@@ -478,7 +481,13 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
     entries = cpio.lees(rd)
     namen = {e.naam for e in entries}
     if "init.stock" in namen:
-        raise ValueError(T("this boot image already contains Ninho; use the original from your backup", "deze boot-image bevat al Ninho; gebruik de originele uit je back-up"))
+        # Er zit al Ninho in (bijv. een back-up gemaakt na een eerdere installatie): Ninho eruit halen, zodat
+        # het originele init weer 'init' is. Zo kan Ninho zichzelf bijwerken zonder de originele image.
+        entries = [e for e in entries if e.naam != "init" and e.naam != "ninho" and not e.naam.startswith("ninho/")]
+        for e in entries:
+            if e.naam == "init.stock":
+                e.naam = "init"
+        namen = {e.naam for e in entries}
     for e in entries:
         if e.naam == "init":
             e.naam = "init.stock"
@@ -487,6 +496,8 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
             "TIMEOUT": int(timeout)}
     if getattr(prof, "usb_vasthouden", False):
         conf["USB_VASTHOUDEN"] = 1
+    if getattr(prof, "schijf_offset", 0):
+        conf["SCHIJF_OFF"] = prof.schijf_offset
     conf.update(sconf)
     conf_tekst = "".join('%s="%s"\n' % (k, conf[k]) for k in sorted(conf) if not k.startswith("_"))
     nieuw = [cpio.map_("ninho"), cpio.map_("ninho/scherm")]

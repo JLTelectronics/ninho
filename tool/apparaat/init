@@ -44,6 +44,11 @@ case "$KEUZE" in
     if [ -n "$LINUX_OFF" ]; then toon start_linux; . /ninho/linux.sh; fi ;;
   android)
     if [ -n "$ANDROID_OFF" ]; then toon start_android; . /ninho/android.sh; fi ;;
+  origineel)
+    toon start_origineel
+    stop_invoer
+    log "original: start the device's own system"
+    origineel "$@" ;;
 esac
 toon herstel
 herstel_shell

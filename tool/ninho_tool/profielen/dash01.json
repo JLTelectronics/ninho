@@ -7,6 +7,58 @@
   "chip": "mediatek",
   "ramdisk_partitie": "boot_a",
   "para_bcb": true,
+  "schijf_offset_mb": 24576,
+  "origineel": {
+    "en": "Android (DASH-PURE)",
+    "nl": "Android (DASH-PURE)"
+  },
+  "eigen_systeem": {
+    "onderdelen": [
+      {
+        "id": "gsi",
+        "naam": {
+          "en": "DASH-PURE GSI (LineageOS 20 arm64_bgN vndklite, raw ext4)",
+          "nl": "DASH-PURE-GSI (LineageOS 20 arm64_bgN vndklite, raw ext4)"
+        },
+        "partitie": "userdata",
+        "offset_mb": 0,
+        "max_mb": 3072,
+        "soort": "ext4"
+      },
+      {
+        "id": "autostart",
+        "naam": {
+          "en": "DASH-PURE autostart package",
+          "nl": "DASH-PURE-autostart-pakket"
+        },
+        "partitie": "userdata",
+        "offset": 3758096384,
+        "max_mb": 256,
+        "soort": "dpauto",
+        "bewaar_mb": 256
+      }
+    ],
+    "behouden": [
+      {
+        "naam": {
+          "en": "SELinux policy cache",
+          "nl": "SELinux-policycache"
+        },
+        "partitie": "userdata",
+        "offset_mb": 3072,
+        "lengte_mb": 1
+      },
+      {
+        "naam": {
+          "en": "Android /data",
+          "nl": "Android-/data"
+        },
+        "partitie": "userdata",
+        "offset_mb": 4096,
+        "lengte_mb": 16384
+      }
+    ]
+  },
   "scherm": {
     "breedte": 480,
     "hoogte": 480,
@@ -28,12 +80,16 @@
   "notities": {
     "en": [
       "Linux: works with the original boot_a as the base.",
-      "Android (GSI): use the DASH-PURE boot image as the base (own kernel with the SMI fix); with the original kernel the container can hang.",
+      "Android: choose 'Linux + the device's own system'. The menu then starts DASH-PURE's own /init (Android container with modem, wifi and GPS). Use the DASH-PURE boot_a as the base.",
+      "The Ninho disk sits at 24 GiB on userdata: the DASH-PURE GSI (start), autostart package (3.5 GiB) and Android /data (4-20 GiB) stay untouched.",
+      "Do not use Ninho's generic GSI container on the DASH: mounting the vendor fstab can format NV partitions (IMEI, calibration).",
       "para: only the first 2 KB (bootloader command) are cleared, so the modem loads normally."
     ],
     "nl": [
       "Linux: werkt met de originele boot_a als basis.",
-      "Android (GSI): gebruik de DASH-PURE-boot-image als basis (eigen kernel met SMI-fix); met de originele kernel kan de container vastlopen.",
+      "Android: kies 'Linux + het eigen systeem van het toestel'. Het menu start dan DASH-PURE's eigen /init (Android-container met modem, wifi en GPS). Gebruik de DASH-PURE-boot_a als basis.",
+      "De Ninho-schijf staat op 24 GiB op userdata: de DASH-PURE-GSI (begin), het autostart-pakket (3,5 GiB) en de Android-/data (4-20 GiB) blijven onaangeroerd.",
+      "Gebruik op de DASH niet de algemene GSI-container van Ninho: de vendor-fstab mounten kan NV-partities formatteren (IMEI, kalibratie).",
       "para: alleen de eerste 2 KB (bootloader-opdracht) worden gewist, zodat de modem normaal laadt."
     ]
   }

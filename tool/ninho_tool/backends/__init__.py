@@ -39,14 +39,38 @@ class Backend:
         """paren: [(partitienaam, doelbestand)]"""
         raise NotImplementedError
 
+    def lees_met_gebieden(self, paren, gebieden):
+        """Partities plus gebieden binnen een partitie, liefst in een sessie.
+        gebieden: [(partitienaam, doelbestand, offset, lengte)] (alleen als kan_offset)."""
+        if gebieden and not self.kan_offset:
+            raise GeweigerdFout(T("%s cannot read at an offset inside a partition",
+                                  "%s kan niet op een offset binnen een partitie lezen") % self.naam)
+        if not gebieden:
+            return self.lees(paren)
+        return self._lees_gebieden(paren, gebieden)
+
+    def _lees_gebieden(self, paren, gebieden):
+        raise NotImplementedError
+
     def _schrijf(self, paren):
         raise NotImplementedError
 
+    kan_offset = False
+
     def schrijf(self, paren):
-        for naam, _ in paren:
-            if not profiel.mag_schrijven(naam):
-                raise GeweigerdFout(T("writing to '%s' is not allowed", "schrijven naar '%s' is niet toegestaan") % naam)
-        return self._schrijf(paren)
+        """paren: [(partitie, bestand)] of [(partitie, bestand, offset_in_bytes)] (alleen als kan_offset)."""
+        for p in paren:
+            if not profiel.mag_schrijven(p[0]):
+                raise GeweigerdFout(T("writing to '%s' is not allowed", "schrijven naar '%s' is niet toegestaan") % p[0])
+            if len(p) > 2 and p[2] and not self.kan_offset:
+                raise GeweigerdFout(T("%s cannot write at an offset inside a partition",
+                                      "%s kan niet op een offset binnen een partitie schrijven") % self.naam)
+        if any(len(p) > 2 and p[2] for p in paren):
+            return self._schrijf_offset([(p[0], p[1], p[2] if len(p) > 2 else 0) for p in paren])
+        return self._schrijf([(p[0], p[1]) for p in paren])
+
+    def _schrijf_offset(self, drietallen):
+        raise NotImplementedError
 
     def tijdelijk_opstarten(self, image):
         return None

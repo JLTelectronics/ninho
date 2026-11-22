@@ -1,7 +1,7 @@
 # Aan de slag: eerste test op de DASH01
 
 Doel van deze eerste test: **alleen Linux** via Ninho starten, en daarna weer terug naar origineel.
-Android (GSI) komt later; dat is op de DASH01 lastiger (zie de notitie onderaan).
+Android naast Linux: zie *Android op de DASH01* onderaan.
 English: [GETTING-STARTED.md](GETTING-STARTED.md).
 
 ## 1. Benodigdheden
@@ -67,7 +67,24 @@ Daarna in de tool: **Profiel maken uit een Ninho-log**. Tik vóór die tijd een 
 `boot_a` en `para` komen byte voor byte terug, het begin van `userdata` wordt gewist (het originele systeem
 maakt bij de start een lege aan).
 
-## Notitie: Android (GSI) op de DASH01
-De Android-container kan op de **originele** DASH-kernel vastlopen (de SMI/MTCMOS-panic die we bij DASH-PURE
-tegenkwamen). Gebruik voor Android daarom de **DASH-PURE-boot-image** (eigen kernel met SMI-fix) als basis:
-de tool vraagt daarom bij een installatie met Android naar een andere basis-boot-image.
+## Android op de DASH01: Linux + DASH-PURE
+Staat DASH-PURE (Android 13 in een eigen container, met modem, wifi en GPS) op de DASH, dan houdt Ninho dat en zet
+Linux ernaast. Kies bij **Installeren** `Linux + Android (DASH-PURE)`:
+- De Ninho-schijf komt op **24 GiB** op userdata. De DASH-PURE-GSI (begin van userdata), het autostart-pakket
+  (3,5 GiB) en de Android-`/data` (4-20 GiB) blijven onaangeroerd.
+- Het menu biedt **Android (DASH-PURE)** (standaard, start DASH-PURE's eigen `/init`), **Linux** en **Herstel**.
+- Gebruik de DASH-PURE-`boot_a` als basis (dat staat in je back-up als DASH-PURE erop staat; een `boot_a` waar
+  al Ninho in zit mag ook, Ninho haalt zijn oude versie er eerst uit).
+- Beantwoord bij de back-up *Ook DASH-PURE-autostart-pakket bewaren* met `j`: het wordt (alleen lezen) in
+  dezelfde sessie uitgelezen en bewaard in `<back-up>/eigen/autostart.img`.
+- Bij het installeren vraagt Ninho naar de **DASH-PURE-onderdelen** die hij mag schrijven, allemaal in dezelfde
+  BROM-ronde:
+  - de **GSI** (precies de LineageOS 20 arm64_bgN vndklite-build waarvoor DASH-PURE gemaakt is: `autostart.sh`
+    patcht daar bytes op vaste posities) op het begin van userdata;
+  - het **autostart-pakket** op 3,5 GiB (bijv. `<back-up>/eigen/autostart.img`).
+  Laat een vraag leeg om te houden wat op het toestel staat. Ninho controleert elk bestand eerst (ext4, DPAUTO-kop
+  en md5) en weigert alles wat de SELinux-policycache (3 GiB) of de Android-`/data` zou raken.
+- *Terugzetten* wist alleen de Ninho-schijf op 24 GiB; het begin van userdata blijft zoals het is.
+
+Gebruik op de DASH niet de algemene GSI-container van Ninho (`Android (GSI)`): DASH-PURE heeft eigen reparaties
+nodig, en de vendor-fstab mounten kan NV-partities formatteren (IMEI, kalibratie).

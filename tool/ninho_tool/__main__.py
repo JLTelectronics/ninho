@@ -2,7 +2,7 @@ import os
 import re
 import sys
 
-from . import VERSIE, backup, bouwen, profiel, schijf, taal, ui
+from . import eigen, VERSIE, backup, bouwen, profiel, schijf, taal, ui
 from . import backends as B
 from .taal import T
 
@@ -24,6 +24,22 @@ def grootte(naam):
         if p.naam.lower() == naam.lower():
             return p.grootte
     return None
+
+
+def schijf_offset():
+    return getattr(S.prof, "schijf_offset", 0) if S.prof else 0
+
+
+def userdata_wissen(ud="userdata"):
+    """Wat 'Ninho weghalen' op userdata wist: het begin, of (met een offset in het profiel) alleen de
+    Ninho-kop daar; het begin van userdata is dan van het eigen systeem van het toestel."""
+    wis = bouwen.wis_begin(os.path.join(WERK, "wis-userdata.img"))
+    off = schijf_offset()
+    if off:
+        return (ud, wis, off), T("Ninho disk at %d GiB on %s cleared; the start of %s stays untouched",
+                                 "Ninho-schijf op %d GiB op %s gewist; het begin van %s blijft onaangeroerd") % (
+                                     off >> 30, ud, ud)
+    return (ud, wis), None
 
 
 def ja_woord():
@@ -103,8 +119,14 @@ def maak_backup():
                         moet_bestaan=False)
     met = ui.vraag_ja(T("Also include userdata (your personal data)? That can take a lot of space",
                         "Ook userdata (je persoonlijke gegevens) meenemen? Dat kan veel ruimte kosten"))
+    delen = [o for o in eigen.onderdelen(S.prof) if o.bewaar]
+    met_eigen = False
+    if delen and not met and S.backend.kan_offset:
+        met_eigen = ui.vraag_ja(T("Also keep %s from userdata (read only, ~%d MB)?",
+                                  "Ook %s van userdata bewaren (alleen lezen, ~%d MB)?") % (
+            ", ".join(o.naam for o in delen), sum(o.bewaar for o in delen) >> 20))
     try:
-        if backup.maak(S.backend, S.prof, map_, S.partities, met):
+        if backup.maak(S.backend, S.prof, map_, S.partities, met, met_eigen):
             S.backupmap = map_
     except Exception as e:
         ui.fout(str(e))
@@ -160,12 +182,15 @@ def installeren():
         ("linux", T("Linux only", "Alleen Linux")),
         ("android", T("Android (GSI) only", "Alleen Android (GSI)"),
          T("experimental outside the DASH01", "experimenteel buiten de DASH01")),
-    ])
+    ] + ([("eigen", T("Linux + %s", "Linux + %s") % S.prof.origineel,
+           T("the device's own system stays the default", "het eigen systeem van het toestel blijft de standaard"))]
+         if S.prof.origineel else []))
     if not modus:
         return
     os.makedirs(WERK, exist_ok=True)
     opties = {"beide": ["android", "linux", "herstel"], "linux": ["linux", "herstel"],
-              "android": ["android", "herstel"]}[modus]
+              "android": ["android", "herstel"], "eigen": ["origineel", "linux", "herstel"]}[modus]
+    off = schijf_offset()
     extra = {}
     gsi = linux = None
     try:
@@ -197,6 +222,7 @@ def installeren():
             standaard_extra = 2048
             ud = grootte("userdata")
             if ud:
+                ud -= off
                 gebruikt = ((os.path.getsize(gsi) if gsi else 0) + (schijf.MIN_DATA if gsi else 0)
                             + bouwen.linux_ruimte(bron) + (16 << 20))
                 ruimte = (ud - gebruikt) >> 20
@@ -235,21 +261,48 @@ def installeren():
         ui.ok(T("boot image ready (screen: %s)", "boot-image klaar (scherm: %s)") % (
             T("yes", "ja") if "SCHERM_W" in conf else T("none, buttons only", "geen, alleen knoppen")))
         ui.bezig(T("Building the Ninho disk", "Ninho-schijf bouwen"))
-        schijf.bouw(os.path.join(WERK, "ninho-schijf.img"), gsi, linux, extra, grootte("userdata"))
+        ud_ruimte = grootte("userdata")
+        schijf.bouw(os.path.join(WERK, "ninho-schijf.img"), gsi, linux, extra,
+                    ud_ruimte - off if ud_ruimte else None)
         ui.ok(T("disk: ", "schijf: ") + ui.mb(os.path.getsize(os.path.join(WERK, "ninho-schijf.img"))))
+        eigen_plan = []
+        if modus == "eigen":
+            for o in eigen.onderdelen(S.prof):
+                bewaard = os.path.join(S.backupmap or "", "eigen", o.id + ".img")
+                ui.info(T("%s: give a file to write it, or leave empty to keep what is on the device",
+                          "%s: geef een bestand om het te schrijven, of laat leeg om te houden wat op het toestel staat")
+                        % o.naam + (T(" (in your backup: %s)", " (in je back-up: %s)") % bewaard
+                                    if os.path.isfile(bewaard) else ""))
+                pad = ui.vraag_pad(o.naam, "")
+                if not pad:
+                    continue
+                if o.soort == "ext4":
+                    ui.bezig(T("Preparing the GSI", "GSI voorbereiden"))
+                    pad = bouwen.bouw_gsi(pad, os.path.join(WERK, o.id + ".raw.img"))
+                ui.ok("%s: %s" % (o.naam, eigen.controleer(o, pad)))
+                eigen_plan.append((o.partitie, pad, o.naam + (" (%s %d MB)" % (T("at", "op"), o.offset >> 20)
+                                                              if o.offset else T(" (start)", " (begin)")), o.offset))
     except Exception as e:
         ui.fout(str(e))
         return
     ud = next((p.naam for p in S.partities if p.naam.lower() == "userdata"), "userdata")
     plan = [(rdp, os.path.join(WERK, "ninho-boot.img"), T("Ninho boot system (original kernel)",
-                                                          "Ninho-opstartsysteem (originele kernel)")),
+                                                          "Ninho-opstartsysteem (originele kernel)"), 0),
             (ud, os.path.join(WERK, "ninho-schijf.img"), T("Ninho disk: ", "Ninho-schijf: ") + ", ".join(
-                o for o in opties if o != "herstel"))]
+                o for o in opties if o not in ("herstel", "origineel"))
+             + (T(" (at %d GiB; the start stays untouched)", " (op %d GiB; het begin blijft onaangeroerd)") % (off >> 30)
+                if off else ""), off)]
+    plan += eigen_plan
+    try:
+        eigen.controleer_plan(S.prof, [(n, b, o, u) for n, b, u, o in plan if n.lower() == "userdata"])
+    except ValueError as e:
+        ui.fout(str(e))
+        return
     if S.prof.para_bcb and S.backupmap and os.path.isfile(os.path.join(S.backupmap, "para.img")):
         plan.append(("para", bouwen.bouw_para(os.path.join(S.backupmap, "para.img"), os.path.join(WERK, "para.img")),
-                     T("only the first 2 KB cleared", "alleen de eerste 2 KB gewist")))
+                     T("only the first 2 KB cleared", "alleen de eerste 2 KB gewist"), 0))
     ui.kader(T("Dry run: this will be written", "Droge proef: dit wordt geschreven"),
-             ["%-10s %-8s %s" % (n, ui.mb(os.path.getsize(b)), u) for n, b, u in plan], ui.GL)
+             ["%-10s %-8s %s" % (n, ui.mb(os.path.getsize(b)), u) for n, b, u, _ in plan], ui.GL)
     ui.info(T("All other partitions (modem, IMEI, calibration, security) stay untouched.",
               "Alle andere partities (modem, IMEI, kalibratie, beveiliging) blijven onaangeroerd."))
     kan_testen = S.backend.kan_tijdelijk and re.match(r"boot(_[ab])?$", rdp.lower())
@@ -263,13 +316,21 @@ def installeren():
         if not ui.vraag_ja(T("Did the original system start fine? Then continue installing",
                              "Startte het originele systeem goed? Dan verder met installeren")):
             return
-    if not ui.bevestig_typen(T("This overwrites userdata (your data on the device) and the boot system.",
-                               "Dit overschrijft userdata (je gegevens op het toestel) en het opstartsysteem."),
-                             ja_woord()):
+    waarschuwing = (T("This writes the Ninho disk at %d GiB on userdata and replaces the boot system. Anything "
+                      "stored there on userdata is overwritten.",
+                      "Dit schrijft de Ninho-schijf op %d GiB op userdata en vervangt het opstartsysteem. Wat daar "
+                      "op userdata stond, wordt overschreven.") % (off >> 30) if off else
+                    T("This overwrites userdata (your data on the device) and the boot system.",
+                      "Dit overschrijft userdata (je gegevens op het toestel) en het opstartsysteem."))
+    if eigen_plan:
+        waarschuwing += " " + T("Also written: %s. Areas marked to stay (%s) are not touched.",
+                                "Ook geschreven: %s. Gebieden die moeten blijven (%s) worden niet aangeraakt.") % (
+            ", ".join(u for _, _, u, _ in eigen_plan), ", ".join(g.naam for g in eigen.behouden(S.prof)) or "-")
+    if not ui.bevestig_typen(waarschuwing, ja_woord()):
         ui.info(T("nothing written", "niets geschreven"))
         return
     try:
-        if S.backend.schrijf([(n, b) for n, b, _ in plan]):
+        if S.backend.schrijf([(n, b, o) if o else (n, b) for n, b, _, o in plan]):
             ui.kader(T("Ninho installed", "Ninho geïnstalleerd"),
                      [T("Restart the device.", "Start het toestel opnieuw op."),
                       T("Back to the original: menu 6 (Restore).", "Terug naar origineel: menu 6 (Terugzetten).")])
@@ -295,9 +356,10 @@ def terugzetten_uit_firmware():
     with open(orig, "wb") as f:
         f.write(data)
     ud = next((p.naam for p in S.partities if p.naam.lower() == "userdata"), "userdata")
-    plan = [(rdp, orig), (ud, bouwen.wis_begin(os.path.join(WERK, "wis-userdata.img")))]
+    wis, uitleg = userdata_wissen(ud)
+    plan = [(rdp, orig), wis]
     ui.kader(T("Restore", "Terugzetten"), [T("%s from the firmware (%s)", "%s uit de firmware (%s)") % (rdp, ui.mb(len(data))),
-                                         T("start of %s cleared", "begin van %s gewist") % ud], ui.GL)
+                                         uitleg or T("start of %s cleared", "begin van %s gewist") % ud], ui.GL)
     if not ui.bevestig_typen(T("Restore the original boot system?", "Het originele opstartsysteem terugzetten?"),
                              ja_woord()):
         return
@@ -369,9 +431,10 @@ def terugzetten():
         namen.append("userdata")
         uitleg = T("userdata from your backup", "userdata uit je back-up")
     else:
-        paren_extra.append(("userdata", bouwen.wis_begin(os.path.join(WERK, "wis-userdata.img"))))
-        uitleg = T("start of userdata cleared; the original system creates an empty one at start-up",
-                   "begin van userdata gewist; het originele systeem maakt bij de start een lege aan")
+        wis, uitleg = userdata_wissen()
+        paren_extra.append(wis)
+        uitleg = uitleg or T("start of userdata cleared; the original system creates an empty one at start-up",
+                             "begin van userdata gewist; het originele systeem maakt bij de start een lege aan")
     ui.kader(T("Restore", "Terugzetten"), [T("%s from your backup", "%s uit je back-up") % n
                                          for n in namen if n != "userdata"] + [uitleg], ui.GL)
     if not ui.bevestig_typen(T("Restore the original boot system?", "Het originele opstartsysteem terugzetten?"),

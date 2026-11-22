@@ -24,6 +24,13 @@ class Profiel:
         self.ramdisk_partitie = d.get("ramdisk_partitie")
         self.para_bcb = bool(d.get("para_bcb", False))
         self.usb_vasthouden = bool(d.get("usb_vasthouden", False))
+        # Waar de Ninho-schijf op userdata staat (MB). >0 laat het begin van userdata vrij voor het eigen systeem
+        # van het toestel (DASH01: de DASH-PURE-GSI staat op 0, de Android-/data van 4 tot 20 GiB).
+        self.schijf_offset_mb = int(d.get("schijf_offset_mb", 0))
+        # Naam van het eigen systeem van het toestel als menuoptie ("origineel"); leeg = geen menuoptie.
+        self._origineel = d.get("origineel", "")
+        # Indeling van dat eigen systeem: onderdelen die Ninho mag schrijven/bewaren, gebieden die het nooit raakt
+        self.eigen_systeem = d.get("eigen_systeem") or {}
         s = d.get("scherm", {})
         self.breedte = int(s.get("breedte", 0))
         self.hoogte = int(s.get("hoogte", 0))
@@ -42,12 +49,22 @@ class Profiel:
         self._naam = waarde
 
     @property
+    def origineel(self):
+        return kies(self._origineel) or ""
+
+    @property
+    def schijf_offset(self):
+        return self.schijf_offset_mb << 20
+
+    @property
     def notities(self):
         return kies(self._notities) or []
 
     def als_dict(self):
         return {"naam": self._naam, "id": self.id, "chip": self.chip, "ramdisk_partitie": self.ramdisk_partitie,
                 "para_bcb": self.para_bcb, "usb_vasthouden": self.usb_vasthouden,
+                "schijf_offset_mb": self.schijf_offset_mb, "origineel": self._origineel,
+                "eigen_systeem": self.eigen_systeem,
                 "scherm": {"breedte": self.breedte, "hoogte": self.hoogte, "formaat": self.formaat,
                            "rond": self.rond, "touch_max_y": self.touch_max_y},
                 "notities": self._notities}
