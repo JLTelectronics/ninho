@@ -38,17 +38,25 @@ class MediaTek(Backend):
     def __init__(self):
         self.map = omgeving_pad("MTKCLIENT", "~/mtkclient", "/opt/mtkclient")
         self.extra = shlex.split(os.environ.get("NINHO_MTK_ARGS", ""))
+        self.preloader = os.environ.get("NINHO_MTK_PRELOADER") or None
+
+    def zet_preloader(self, pad):
+        if pad and os.path.isfile(pad):
+            self.preloader = os.path.abspath(pad)
 
     def _cmd(self, args):
         if self.map and os.path.isfile(os.path.join(self.map, "mtk.py")):
             py = os.path.join(self.map, ".venv", "bin", "python")
             if not os.path.isfile(py):
                 py = sys.executable
-            return [py, "mtk.py"] + args + self.extra, self.map
+            return [py, "mtk.py"] + args + self._voor() + self.extra, self.map
         mtk = which("mtk")
         if mtk:
-            return [mtk] + args + self.extra, None
+            return [mtk] + args + self._voor() + self.extra, None
         return None, None
+
+    def _voor(self):
+        return ["--preloader", self.preloader] if self.preloader else []
 
     def beschikbaar(self):
         cmd, _ = self._cmd([])
