@@ -5,7 +5,7 @@
                          --busybox <statische arm64-busybox> --alpine <alpine-minirootfs-aarch64.tar.gz>
                          [--module <virtio_input.ko>] [--werk <map>] [scenario ...]
 
-Scenario's: origineel, linux, linux-echt, emmc, menu, herstel, touch, android-kapot, android, tool, tool-mtk, tool-blok (standaard: allemaal).
+Scenario's: origineel, linux, linux-echt, emmc, menu, herstel, touch, touch-laat, android-kapot, android, tool, tool-mtk, tool-blok (standaard: allemaal).
 """
 import argparse
 import gzip
@@ -197,7 +197,7 @@ class Emulator:
         self.mon = os.path.join(kort, "m")
         self.qmp_pad = os.path.join(kort, "q")
 
-    def start(self, initrd, schijf_, opslag="virtio", cmdline=""):
+    def start(self, initrd, schijf_, opslag="virtio", cmdline="", touch_laat=False):
         for p in (self.log, self.mon, self.qmp_pad):
             if os.path.exists(p):
                 os.remove(p)
@@ -207,7 +207,9 @@ class Emulator:
                "-drive", "file=%s,if=none,id=d0,format=raw" % schijf_] + (
                    ["-device", "virtio-blk-pci,drive=d0"] if opslag == "virtio" else
                    ["-device", "sdhci-pci", "-device", "sd-card,drive=d0"]) + [
-               "-device", "ramfb", "-device", "virtio-keyboard-pci", "-device", "virtio-multitouch-pci",
+               "-device", "ramfb", "-device", "virtio-keyboard-pci"] + (
+                   ["-device", "pcie-root-port,id=rp1,chassis=1"] if touch_laat else
+                   ["-device", "virtio-multitouch-pci"]) + [
                "-qmp", "unix:%s,server,nowait" % self.qmp_pad,
                "-serial", "file:" + self.log, "-monitor", "unix:%s,server,nowait" % self.mon,
                "-display", "none", "-nic", "none", "-no-reboot"]
@@ -503,6 +505,52 @@ def scenario_touch(a, werk, scherm):
             time.sleep(2)
             regels.append("scherm: %s" % e.foto("touch-herstel"))
         return ok, regels[-8:]
+    finally:
+        e.stop()
+
+
+def scenario_touch_laat(a, werk, scherm):
+    """Zoals de DASH01: het touchscreen meldt zich pas na het menu, en er is geen devtmpfs."""
+    from ninho_tool import scherm as sch
+    opties = ["android", "linux", "herstel"]
+    initrd, disk = bouw(a, werk, "touch-laat", opties, gsi=True, linux=True, scherm=scherm, standaard="android",
+                        timeout=60, touch_max=32767)
+    _, vakken = sch.menu(scherm[0], scherm[1], [bouwen.labels()[o] for o in opties], 0)
+    y0, y1 = vakken[2]
+    e = Emulator(a, werk, "touch-laat")
+    e.start(initrd, disk, cmdline="ninho.geen_devtmpfs", touch_laat=True)
+    try:
+        if not e.wacht("ninho: menu ready", 300):
+            return False, ["menu verscheen niet"]
+        y = (y0 + y1) // 2 * 32767 // scherm[1]
+        ev = lambda t, as_, v: {"type": "mtt", "data": {"type": t, "slot": 0, "tracking-id": 1, "axis": as_, "value": v}}
+        knop = lambda neer: {"type": "btn", "data": {"button": "touch", "down": neer}}
+        r = e.q.cmd("device_add", driver="virtio-multitouch-pci", bus="rp1", id="tp")
+        if "error" in r:
+            return False, ["hotplug mislukt: %s" % r["error"]]
+        # Zoals op de DASH: de vinger ligt al op het scherm (op Herstel) voordat Ninho het touchscreen opent.
+        # Herhaald sturen tot de kernel het apparaat heeft; een dubbel 'indrukken' laat de kernel zelf vallen.
+        for _ in range(40):
+            e.q.cmd("input-send-event", events=[ev("begin", "x", 16384), ev("data", "x", 16384), ev("data", "y", y),
+                                                knop(True)])
+            time.sleep(0.05)
+        if not e.wacht("MultiTouch)", 30):
+            return False, ["laat touchscreen niet opgepikt"] + [r.strip()[-90:] for r in e.tekst().splitlines()
+                                                               if "ninho: input" in r][-4:]
+        time.sleep(1)
+        losgelaten_getest = "code=330 value=1" not in e.tekst()
+        e.q.cmd("input-send-event", events=[ev("data", "y", y + 60)])   # vinger beweegt een beetje
+        time.sleep(0.3)
+        e.q.cmd("input-send-event", events=[ev("end", "x", 16384), ev("end", "y", y + 60), knop(False)])
+        time.sleep(3)
+        if losgelaten_getest and "ninho: choice" in e.tekst():
+            return False, ["het loslaten van een tik van voor het menu koos al een optie"]
+        if not losgelaten_getest:
+            return False, ["race: Ninho zag het indrukken al; scenario opnieuw draaien"]
+        e.q.tik(16384, y + 200)   # andere y: een ongewijzigde positie geeft de kernel niet opnieuw door
+        ok = e.wacht("recovery mode", 60)
+        regels = [r.strip()[-90:] for r in e.tekst().splitlines() if "ninho: input" in r or "ninho: choice" in r]
+        return ok, regels[-6:]
     finally:
         e.stop()
 
@@ -862,7 +910,7 @@ def main():
     p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "dash", "android-kapot", "android", "tool", "tool-mtk", "tool-blok"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "touch-laat", "dash", "android-kapot", "android", "tool", "tool-mtk", "tool-blok"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -891,6 +939,8 @@ def main():
             ok, info = scenario_emmc(a, a.werk, scherm)
         elif s == "touch":
             ok, info = scenario_touch(a, a.werk, scherm)
+        elif s == "touch-laat":
+            ok, info = scenario_touch_laat(a, a.werk, scherm)
         elif s == "android-kapot":
             ok, info = scenario_android_kapot(a, a.werk, scherm)
         elif s == "herstel":

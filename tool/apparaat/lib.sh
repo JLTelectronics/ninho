@@ -238,11 +238,30 @@ invoer_lezer() {
 }
 
 invoer_start() {
-  [ -p $T/invoer ] && return
+  [ -p $T/invoer ] && { invoer_nieuw; return; }
   mkfifo $T/invoer
   exec 3<>$T/invoer
+  : > $T/gelezen
+  invoer_nieuw
+}
+
+# Start lezers voor invoerapparaten die er nog niet waren. Sommige drivers (touch op de DASH01)
+# melden zich pas seconden later aan; zonder devtmpfs maken we de node zelf uit /sys.
+invoer_nieuw() {
+  [ -f $T/gelezen ] || return 0
+  if [ -z "$INVOER_APPARATEN" ]; then
+    for s in /sys/class/input/event*; do
+      [ -e "$s/dev" ] || continue
+      e=/dev/input/${s##*/}
+      [ -e "$e" ] && continue
+      mkdir -p /dev/input
+      IFS=: read -r ma mi < "$s/dev" && mknod "$e" c "$ma" "$mi" 2>/dev/null
+    done
+  fi
   for e in ${INVOER_APPARATEN:-/dev/input/event*}; do
     [ -e "$e" ] || continue
+    grep -qx "$e" $T/gelezen && continue
+    echo "$e" >> $T/gelezen
     invoer_lezer "$e" > $T/invoer &
     echo $! >> $T/achtergrond
     echo $! >> $T/lezers
@@ -258,6 +277,7 @@ wacht_op_toets() {
       [ "$typ" = 1 ] && [ "$waarde" = 1 ] && return 0
     else
       t=$((t + 1))
+      invoer_nieuw
     fi
   done
   return 1
@@ -283,7 +303,7 @@ menu_kiezen() {
   for o in $OPTIES; do [ "$o" = "$STANDAARD" ] && i=$n; n=$((n + 1)); done
   toon "menu_$i"
   log "menu ready: $OPTIES (default $STANDAARD, ${TIMEOUT:-8}s)"
-  over=${TIMEOUT:-8}; aan=1; ty=0
+  over=${TIMEOUT:-8}; aan=1; ty=0; druk=0
   while :; do
     if read -t 1 -u 3 typ code waarde; then
       aan=0
@@ -293,11 +313,17 @@ menu_kiezen() {
         1:115:1|1:115:2|1:103:1|1:103:2) i=$(( (i + N - 1) % N )); toon "menu_$i" ;;
         1:116:1|1:28:1) break ;;
         3:54:*|3:1:*) ty=$waarde ;;
+        1:330:1) druk=1 ;;
         1:330:0)
+          # alleen een tik die in het menu begon (niet het loslaten van de tik die het menu opende)
+          [ $druk = 1 ] || continue
+          druk=0
           k=$(touch_optie "$ty")
           [ "$k" -ge 0 ] && { i=$k; toon "menu_$i"; break; } ;;
       esac
-    elif [ $aan = 1 ]; then
+    else
+      invoer_nieuw
+      [ $aan = 1 ] || continue
       over=$((over - 1))
       [ $over -le 0 ] && break
     fi

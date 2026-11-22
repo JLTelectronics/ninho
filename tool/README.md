@@ -148,6 +148,7 @@ python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, b
 | `menu` | The menu appears on screen; arrow/volume keys move, Enter/power selects. |
 | `herstel` | Choosing recovery shows the recovery screen and starts the USB shell. |
 | `touch` | Tapping a menu item selects it. |
+| `touch-laat` | Like the DASH01: the touchscreen only appears after the menu is already on screen, and there is no devtmpfs. Ninho must notice the new device, create its node and still accept the tap. |
 | `dash` | Like the DASH01: no devtmpfs and a hardware watchdog (softdog, 10 s) that resets the machine when nobody pets it. Linux must survive 30 s, both with Ninho's helpers in the rootfs and as a bare Alpine where only Ninho's own watchdog loop keeps running across `switch_root`. |
 | `android-kapot` | A GSI without Android in it ends in recovery, not in a boot loop. |
 | `tool` | End to end: the real tool installs through its menu on a simulated Pixel 7 on slot b (fake fastboot, factory zip), the emulator boots exactly the written bytes into Linux, the tool restores the original from the zip, and the original system boots again. |
