@@ -91,7 +91,6 @@ $B ifconfig usb0 10.0.0.1 netmask 255.255.255.0 up
 [ -e /dev/ptmx ] || $B mknod -m 666 /dev/ptmx c 5 2
 $B mkdir -p /dev/pts
 $B grep -q " /dev/pts " /proc/mounts || $B mount -t devpts devpts /dev/pts
-( while :; do $B nc -l -s 10.0.0.1 -p 2323 -e /bin/sh 2>/dev/null || $B sleep 1; done ) &
 exec $B telnetd -F -b 10.0.0.1 -l /bin/sh
 """
 
@@ -122,10 +121,10 @@ for k in watchdog watchdog0; do
 done
 for w in /dev/watchdog /dev/watchdog0; do
   [ -c "$w" ] || continue
-  echo "ninho-linux: watchdog $w kept alive" > /dev/kmsg 2>/dev/null
+  echo "ninho-linux: watchdog $w checked (Ninho keeps it alive; this is the fallback)" > /dev/kmsg 2>/dev/null
   n=0
   while :; do
-    printf '1' > "$w" 2>/dev/null || echo "ninho-linux: watchdog write failed" > /dev/kmsg 2>/dev/null
+    printf '1' > "$w" 2>/dev/null
     n=$((n + 1))
     if [ -n "$NINHO_LOG" ] && [ $((n % 2)) = 0 ]; then
       $B dmesg > /var/log/ninho-dmesg.tmp 2>/dev/null && $B mv /var/log/ninho-dmesg.tmp /var/log/ninho-dmesg.txt && $B sync

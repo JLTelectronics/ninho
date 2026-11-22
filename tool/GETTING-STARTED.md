@@ -4,11 +4,19 @@ Goal of this first test: start **Linux only** through Ninho, and then go back to
 Android (GSI) comes later; on the DASH01 that is harder (see the note at the bottom).
 Nederlands: [AAN-DE-SLAG.md](AAN-DE-SLAG.md).
 
-## 1. What you need on the Mac
+## 1. What you need
+On the Mac:
 ```sh
 brew install e2fsprogs lz4 zstd
 git clone <your mtkclient folder> ~/mtkclient     # the one you already use for DASH-PURE
 cd ~/Documents/GitHub/ninho/tool
+```
+On Linux (once, with your own password): mtkclient's USB rule, so your user may open the DASH in BROM,
+and a network profile that gives the Ninho USB link `10.0.0.2` straight away:
+```sh
+sudo cp ~/mtkclient/Setup/Linux/52-mtk.rules /etc/udev/rules.d/ && sudo udevadm control -R && sudo udevadm trigger
+nmcli con add type ethernet con-name ninho-usb match.interface-name 'enx*' ipv4.method manual \
+  ipv4.addresses 10.0.0.2/24 ipv6.method link-local
 ```
 - **busybox** and **Alpine Linux**: the tool offers to download both from the official sources
   (busybox-static arm64 from Ubuntu, ~1 MB; Alpine minirootfs aarch64, ~4 MB).
@@ -19,7 +27,11 @@ cd ~/Documents/GitHub/ninho/tool
 ```
 1. **Connect and identify a device** → `MediaTek`. Put the DASH into BROM (USB may stay plugged in):
    hold **red + blue + power** until the screen goes **black**, release power, keep holding **red + blue**
-   for ~10 seconds. You should see: *DASH01 (MT6771, round 480x480)*.
+   for ~10 seconds.
+   The tool asks whether the device needs its **own preloader**: for the DASH01 `y`. It then reads it
+   (read-only) and keeps it in `~/ninho-werk/preloader.bin`; without it mtkclient hangs at *Jumping to stage 2*.
+   Afterwards switch the DASH fully off (power ~10 s) and put it into BROM again.
+   You should see: *DASH01 (MT6771, round 480x480)*.
 2. **Make a backup** → choose a folder, userdata is not needed. Wait for *backup verified*.
 
 ## 3. Install: Linux only
@@ -31,8 +43,8 @@ cd ~/Documents/GitHub/ninho/tool
 ## 4. What you should see
 - The **Ninho start screen** ("Starting Linux..."), 2 seconds. Press a button or tap to get the menu.
 - Then Alpine starts. The screen probably shows nothing more (Alpine draws nothing itself).
-- On the Mac a **USB network** appears ("Ninho Linux"). Give the Mac the address `10.0.0.2`
-  (System Settings → Network, or as with DASH-PURE) and log in:
+- On the computer a **USB network** appears ("Ninho Linux", always `enx024e494e4802` on Linux). Give the
+  computer the address `10.0.0.2` (Mac: System Settings → Network; Linux: the profile from step 1) and log in:
   ```sh
   telnet 10.0.0.1
   ```

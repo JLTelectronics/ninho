@@ -8,7 +8,8 @@ $BB mkdir -p /ninho/bin /proc /sys /dev /tmp /mnt
 $BB --install -s /ninho/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
-mount -t devtmpfs devtmpfs /dev 2>/dev/null || GEEN_DEVTMPFS=1
+grep -q "ninho.geen_devtmpfs" /proc/cmdline && GEEN_DEVTMPFS=1
+[ -n "$GEEN_DEVTMPFS" ] || mount -t devtmpfs devtmpfs /dev 2>/dev/null || GEEN_DEVTMPFS=1
 mount -t tmpfs tmpfs /tmp
 mdev -s 2>/dev/null
 [ -c /dev/kmsg ] && exec >/dev/kmsg 2>&1
@@ -26,6 +27,7 @@ fi
 
 waakhond
 laad_modules
+waakhond
 scherm_aan
 set -- $OPTIES
 KEUZE=$1

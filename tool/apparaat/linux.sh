@@ -29,6 +29,7 @@ else
 fi
 mount --move /sys /mnt/root/sys
 mount --move /proc /mnt/root/proc
+stop_invoer
 umount -l /tmp 2>/dev/null
 log "linux: start $START"
 exec /ninho/busybox env -i TERM=linux HOME=/ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

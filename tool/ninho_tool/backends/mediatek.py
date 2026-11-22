@@ -55,6 +55,17 @@ class MediaTek(Backend):
             return [mtk] + args + self._voor() + self.extra, None
         return None, None
 
+    def dump_preloader(self, pad):
+        cmd, cwd = self._cmd(["dumppreloader", "--filename", os.path.abspath(pad)])
+        cmd = [c for c in cmd if c not in self._voor()] if self.preloader else cmd
+        ok = draai(cmd, cwd)[0] == 0 and os.path.isfile(pad) and os.path.getsize(pad) > 4096
+        if ok:
+            with open(pad, "rb") as f:
+                ok = f.read(4) == b"MMM\x01"
+        if ok:
+            self.zet_preloader(pad)
+        return ok
+
     def _voor(self):
         return ["--preloader", self.preloader] if self.preloader else []
 

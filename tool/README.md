@@ -49,7 +49,7 @@ The same menu on a real (emulated) framebuffer, after pressing "down": ![emulato
 ## Backends
 | Backend | Chips | Needs |
 |---|---|---|
-| MediaTek | MediaTek (BROM) | [mtkclient](https://github.com/bkerler/mtkclient) (`MTKCLIENT=<dir>` or the `mtk` command) |
+| MediaTek | MediaTek (BROM) | [mtkclient](https://github.com/bkerler/mtkclient) (`MTKCLIENT=<dir>` or the `mtk` command); devices that need their own preloader for DRAM setup (DASH01): the tool reads it once, or set `NINHO_MTK_PRELOADER=<preloader.bin>` |
 | Rockchip | Rockchip (MaskROM/Loader) | [rkdeveloptool](https://github.com/rockchip-linux/rkdeveloptool); in MaskROM also `NINHO_RK_LOADER=<loader.bin>` |
 | Fastboot | any device with an officially unlocked bootloader | Android platform-tools; no backup possible, keep the factory images |
 | Block device | anything whose storage shows up as a disk: Allwinner via U-Boot `ums`, Raspberry Pi / CM4 via `rpiboot`, an SD card in a card reader | nothing; Ninho reads the GPT itself. Refuses a disk that is mounted. Usually needs root. |
@@ -148,6 +148,7 @@ python3 tests/emulator/benodigdheden.py ~/ninho-emulator   # downloads kernel, b
 | `menu` | The menu appears on screen; arrow/volume keys move, Enter/power selects. |
 | `herstel` | Choosing recovery shows the recovery screen and starts the USB shell. |
 | `touch` | Tapping a menu item selects it. |
+| `dash` | Like the DASH01: no devtmpfs and a hardware watchdog (softdog, 10 s) that resets the machine when nobody pets it. Linux must survive 30 s, both with Ninho's helpers in the rootfs and as a bare Alpine where only Ninho's own watchdog loop keeps running across `switch_root`. |
 | `android-kapot` | A GSI without Android in it ends in recovery, not in a boot loop. |
 | `tool` | End to end: the real tool installs through its menu on a simulated Pixel 7 on slot b (fake fastboot, factory zip), the emulator boots exactly the written bytes into Linux, the tool restores the original from the zip, and the original system boots again. |
 | `tool-mtk` | End to end on a DASH01-like MediaTek device (fake mtkclient): recognised as DASH01, backup verified, install (only boot_a, userdata and the first 2 KB of para change; nvdata and modem byte-identical), Linux boots, restore from the backup makes boot_a and para byte-identical again, the original system boots. |

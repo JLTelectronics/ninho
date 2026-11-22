@@ -66,7 +66,21 @@ NEP_MTK = r'''
 import os, sys
 layout = [(n, int(s), int(g)) for n, s, g in (x.split(",") for x in os.environ["NEP_LAYOUT"].split(";"))]
 schijf = os.environ["NEP_SCHIJF"]
+args = sys.argv[1:]
+if args[:1] == ["--preloader"]:
+    args = args[2:]
+pl = None
+if "--preloader" in args:
+    i = args.index("--preloader")
+    pl = args[i + 1]
+    args = args[:i] + args[i + 2:]
+sys.argv = [sys.argv[0]] + args
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "dumppreloader":
+    open(args[args.index("--filename") + 1], "wb").write(b"MMM\x01" + b"\0" * 8192)
+    sys.exit(0)
+if os.environ.get("NEP_MTK_PRELOADER_NODIG") and not (pl and open(pl, "rb").read(4) == b"MMM\x01"):
+    sys.exit("DAXFlash - Stage was't executed. Maybe dram issue ?.")
 if cmd == "printgpt":
     print("GPT Table:\n-------------")
     for n, s, g in layout:
@@ -161,6 +175,20 @@ class TestMediaTek(Basis):
         with self.assertRaises(backends.GeweigerdFout):
             b.schrijf([("nvdata", nieuw)])
         self.assertEqual(self.stuk("nvdata"), nv)
+
+
+    def test_preloader(self):
+        os.environ["NEP_MTK_PRELOADER_NODIG"] = "1"
+        self.addCleanup(os.environ.pop, "NEP_MTK_PRELOADER_NODIG", None)
+        b = mediatek.MediaTek()
+        with self.assertRaises(RuntimeError):
+            b.partities()
+        pl = os.path.join(self.t, "preloader.bin")
+        self.assertTrue(b.dump_preloader(pl))
+        self.assertEqual(b.preloader, pl)
+        self.assertEqual(len(b.partities()), len(self.layout))
+        uit = os.path.join(self.t, "nv.img")
+        self.assertTrue(b.lees([("nvdata", uit)]))
 
 
 class TestRockchip(Basis):

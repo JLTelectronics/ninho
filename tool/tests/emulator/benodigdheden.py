@@ -35,7 +35,7 @@ def main():
     versie = kern[len("linux-image-"):]
     lijst = [("busybox-static", ["/bin/busybox"]), (kern, ["vmlinuz-" + versie])]
     if "--zonder-toetsen" not in sys.argv:
-        lijst.append(("linux-modules-" + versie, ["/%s.ko.zst" % m for m in MODULES]))
+        lijst.append(("linux-modules-" + versie, ["/%s.ko.zst" % m for m in MODULES + ["softdog"]]))
     bestanden = {}
     for naam, wil in lijst:
         blok = pk[naam]
@@ -50,6 +50,10 @@ def main():
         if zst:
             subprocess.run(["zstd", "-qdf", "--rm", zst], check=True)
             modules.append(zst[:-4])
+    softdog = bestanden.pop("/softdog.ko.zst", None)
+    if softdog:
+        subprocess.run(["zstd", "-qdf", "--rm", softdog], check=True)
+        softdog = softdog[:-4]
     yaml = haal(ALPINE + "latest-releases.yaml").decode()
     m = re.search(r"flavor: alpine-minirootfs.*?file: (\S+)", yaml, re.S)
     print("downloaden: " + m.group(1))
@@ -62,9 +66,10 @@ def main():
                              "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd", "/usr/share/AAVMF/AAVMF_CODE.fd")
                  if os.path.exists(p)), "<QEMU_EFI.fd>")
     print("\nKlaar. Start de test met:\n")
-    print("  python3 %s --qemu %s --bios %s --kernel %s --busybox %s --alpine %s%s --werk %s --scherm 800x600"
+    print("  python3 %s --qemu %s --bios %s --kernel %s --busybox %s --alpine %s%s%s --werk %s --scherm 800x600"
           % (os.path.join(os.path.dirname(os.path.abspath(__file__)), "qemu_test.py"), qemu, bios, kernel, busybox,
-             alpine, "".join(" --module " + m for m in modules), os.path.join(doel, "run")))
+             alpine, "".join(" --module " + m for m in modules), " --waakhond " + softdog if softdog else "",
+             os.path.join(doel, "run")))
 
 
 if __name__ == "__main__":

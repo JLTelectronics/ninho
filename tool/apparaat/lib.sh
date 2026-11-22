@@ -2,12 +2,20 @@ T=${NINHO_TMP:-/tmp}
 log() { echo "ninho: $*" > /dev/kmsg 2>/dev/null || echo "ninho: $*" >&2; }
 
 waakhond() {
+  [ -f $T/waakhond ] && return 0
   for w in /dev/watchdog /dev/watchdog0; do
-    [ -e "$w" ] || continue
-    ( while :; do printf '1' > "$w" 2>/dev/null; sleep 2; done ) &
+    [ -c "$w" ] || continue
+    mkfifo $T/waakhond.klok 2>/dev/null
+    (
+      exec 4>"$w" 5<>$T/waakhond.klok || exit 1
+      while :; do printf '1' >&4; read -t 2 x <&5; done
+    ) &
     echo $! >> $T/achtergrond
-    return
+    echo "$w" > $T/waakhond
+    log "watchdog: $w kept alive"
+    return 0
   done
+  return 1
 }
 
 scherm_aan() {
@@ -163,6 +171,14 @@ lees_kop() {
   return 0
 }
 
+stop_invoer() {
+  [ -f $T/lezers ] || return 0
+  kill $(cat $T/lezers) 2>/dev/null
+  killall dd od 2>/dev/null
+  rm -f $T/lezers
+  exec 3<&- 2>/dev/null
+}
+
 stop_achtergrond() {
   [ -f $T/achtergrond ] && kill $(cat $T/achtergrond) 2>/dev/null
   rm -f $T/achtergrond
@@ -229,6 +245,7 @@ invoer_start() {
     [ -e "$e" ] || continue
     invoer_lezer "$e" > $T/invoer &
     echo $! >> $T/achtergrond
+    echo $! >> $T/lezers
     log "input: reader for $e ($(cat /sys/class/input/${e##*/}/device/name 2>/dev/null))"
   done
 }
@@ -299,6 +316,8 @@ usb_netwerk() {
   echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
   echo Ninho > $G/strings/0x409/manufacturer; echo "$1" > $G/strings/0x409/product
   echo ecm > $G/configs/c.1/strings/0x409/configuration
+  echo "${USB_MAC_TOESTEL:-02:4e:49:4e:48:01}" > $G/functions/ecm.0/dev_addr 2>/dev/null
+  echo "${USB_MAC_COMPUTER:-02:4e:49:4e:48:02}" > $G/functions/ecm.0/host_addr 2>/dev/null
   ln -s $G/functions/ecm.0 $G/configs/c.1/ 2>/dev/null
   ls /sys/class/udc | head -n 1 > $G/UDC 2>/dev/null
   for rs in /sys/class/usb_role/*/role; do echo device > "$rs" 2>/dev/null; done
@@ -309,6 +328,9 @@ usb_netwerk() {
 
 herstel_shell() {
   log "recovery mode: telnet on 10.0.0.1 (USB only)"
+  [ -e /dev/ptmx ] || mknod -m 666 /dev/ptmx c 5 2
+  mkdir -p /dev/pts
+  grep -q " /dev/pts " /proc/mounts || mount -t devpts devpts /dev/pts 2>/dev/null
   usb_netwerk "Ninho recovery" && telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
   while :; do sleep 3600; done
 }

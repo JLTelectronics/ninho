@@ -670,9 +670,12 @@ def scenario_tool_mtk(a, werk, scherm):
     os.environ.clear()
     os.environ.update(oud)
     bmap = os.path.join(werk, "mtk-backup")
-    tekst = sessie([keuze, bmap, "n", "2", "n", a.busybox, "n", tar, "64", "JA"],
+    os.environ["NEP_MTK_PRELOADER_NODIG"] = "1"
+    tekst = sessie([keuze, "j", bmap, "n", "2", "n", a.busybox, "n", tar, "64", "JA"],
                    hoofd.verbinden, hoofd.maak_backup, hoofd.installeren)
-    regels = ["profiel: " + ("DASH01" if "DASH01" in tekst else "NIET herkend"),
+    os.environ.pop("NEP_MTK_PRELOADER_NODIG", None)
+    regels = ["preloader: " + ("gelezen" if "preloader bewaard" in tekst else "NIET gelezen"),
+              "profiel: " + ("DASH01" if "DASH01" in tekst else "NIET herkend"),
               "back-up: " + ("gecontroleerd" if "back-up gecontroleerd" in tekst else "MISLUKT")]
     if "Ninho geïnstalleerd" not in tekst:
         return False, regels + tekst.strip().splitlines()[-5:]
@@ -706,7 +709,7 @@ def scenario_tool_mtk(a, werk, scherm):
         regels.append("daarna origineel gestart: %s" % origineel)
     finally:
         e.stop()
-    return ok and uniek_ok and para_ok and terug_ok and origineel and "DASH01" in regels[0], regels
+    return ok and uniek_ok and para_ok and terug_ok and origineel and "profiel: DASH01" in regels and "preloader: gelezen" in regels, regels
 
 
 def scenario_linux_echt(a, werk, scherm):
@@ -736,6 +739,50 @@ def scenario_linux_echt(a, werk, scherm):
         return ok, regels
     finally:
         e.stop()
+
+
+def scenario_dash(a, werk, scherm):
+    """Zoals de DASH01: geen devtmpfs en een hardware-watchdog die na 10 s zonder aaien reset.
+    Twee keer: met Ninho's hulp in de rootfs, en een kale Alpine waarin alleen Ninho's eigen watchdog-lus doorloopt."""
+    if not a.waakhond:
+        return True, ["OVERGESLAGEN: geef --waakhond <softdog.ko>"]
+    prof = profiel.automatisch("mediatek", [])
+    stock = os.path.join(werk, "dash-stock.img")
+    stock_boot(stock, (a.module or []) + [a.waakhond], a.busybox)
+    ninho = os.path.join(werk, "dash-boot.img")
+    bouwen.bouw_boot(stock, ninho, a.busybox, prof, ["linux", "herstel"])
+    initrd = os.path.join(werk, "dash.initrd")
+    with open(ninho, "rb") as f:
+        open(initrd, "wb").write(bootimg.BootImage(f.read()).ramdisk)
+    alles_ok, regels = True, []
+    for hulp in (True, False):
+        disk = os.path.join(werk, "dash-schijf.img")
+        offs = gpt_schijf(disk, [("boot_a", 16), ("userdata", 1400)])
+        linux = bouwen.bouw_linux(a.alpine, os.path.join(werk, "dash-alpine.ext4"), 16, a.busybox if hulp else None, [])
+        nd = os.path.join(werk, "dash-ninho.img")
+        schijf.bouw(nd, None, linux, {}, userdata_grootte=1400 * MB)
+        schrijf_op(disk, offs["userdata"], nd)
+        e = Emulator(a, werk, "dash")
+        e.start(initrd, disk, cmdline="ninho.geen_devtmpfs softdog.soft_margin=10")
+        try:
+            soort = "met hulp" if hulp else "kale Alpine"
+            if not e.wacht("ninho: linux: start", 300):
+                alles_ok = False
+                regels += [soort + ": Linux startte niet"] + [r.strip()[-100:] for r in e.tekst().splitlines() if "ninho" in r][-6:]
+                continue
+            eind = time.time() + 30
+            while time.time() < eind and e.p.poll() is None:
+                time.sleep(1)
+            t = e.tekst()
+            heel = e.p.poll() is None and t.count("ninho: Ninho ") == 1 and "/dev copied" in t
+            if hulp:
+                heel = heel and "ninho-linux: usb shell started" in t
+            regels += [soort + ": " + r.strip()[-90:] for r in t.splitlines() if "/dev copied" in r or "watchdog" in r and "ninho" in r]
+            regels.append("%s: na 30 s nog in leven zonder reset: %s" % (soort, heel))
+            alles_ok = alles_ok and heel
+        finally:
+            e.stop()
+    return alles_ok, regels
 
 
 def scenario_tool_blok(a, werk, scherm):
@@ -811,10 +858,11 @@ def main():
     p = argparse.ArgumentParser()
     for k in ("qemu", "bios", "kernel", "busybox", "alpine"):
         p.add_argument("--" + k, required=True)
+    p.add_argument("--waakhond", help="softdog.ko: een watchdog-driver voor het dash-scenario")
     p.add_argument("--module", action="append", help="kernelmodule voor de ramdisk (mag vaker, in laadvolgorde)")
     p.add_argument("--werk", default="/tmp/ninho-qemu")
     p.add_argument("--scherm", default="1280x800")
-    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "android-kapot", "android", "tool", "tool-mtk", "tool-blok"])
+    p.add_argument("scenarios", nargs="*", default=["origineel", "linux", "linux-echt", "emmc", "menu", "herstel", "touch", "dash", "android-kapot", "android", "tool", "tool-mtk", "tool-blok"])
     a = p.parse_args()
     os.makedirs(a.werk, exist_ok=True)
     scherm = tuple(int(x) for x in a.scherm.split("x"))
@@ -831,6 +879,8 @@ def main():
             ok, info = scenario_android_container(a, a.werk, scherm)
         elif s == "linux-echt":
             ok, info = scenario_linux_echt(a, a.werk, scherm)
+        elif s == "dash":
+            ok, info = scenario_dash(a, a.werk, scherm)
         elif s == "tool-blok":
             ok, info = scenario_tool_blok(a, a.werk, scherm)
         elif s == "tool-mtk":

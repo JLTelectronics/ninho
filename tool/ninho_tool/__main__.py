@@ -55,6 +55,23 @@ def verbinden():
         ui.info(T("Ninho only works with an officially unlocked bootloader.",
                   "Ninho werkt alleen met een officieel ontgrendelde bootloader."))
         return
+    if getattr(b, "dump_preloader", None) and not b.preloader:
+        pl = os.path.join(WERK, "preloader.bin")
+        if os.path.isfile(pl):
+            b.zet_preloader(pl)
+            ui.info(T("using the preloader from an earlier session: ", "preloader van een eerdere sessie gebruikt: ") + pl)
+        elif ui.vraag_ja(T("Does this device need its own preloader to set up its memory? (DASH01: yes. "
+                           "Without it mtkclient hangs at 'Jumping to stage 2'.) Read it from the device now",
+                           "Heeft dit toestel zijn eigen preloader nodig om het geheugen in te stellen? (DASH01: ja. "
+                           "Zonder blijft mtkclient hangen bij 'Jumping to stage 2'.) Nu uit het toestel lezen")):
+            os.makedirs(WERK, exist_ok=True)
+            ui.bezig(T("reading the preloader (read-only)", "preloader lezen (alleen lezen)"))
+            if not b.dump_preloader(pl):
+                ui.fout(T("reading the preloader failed", "preloader lezen mislukt"))
+                return
+            ui.ok(T("preloader saved: ", "preloader bewaard: ") + pl)
+            ui.info(T("Switch the device fully off and put it into BROM again for the next step.",
+                      "Zet het toestel helemaal uit en daarna weer in BROM voor de volgende stap."))
     try:
         S.partities = b.partities()
     except Exception as e:
