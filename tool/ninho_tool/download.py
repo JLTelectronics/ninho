@@ -1,4 +1,5 @@
 """Officiële pakketten ophalen (Ubuntu ports, arm64) en losse bestanden uit een .deb halen."""
+import hashlib
 import lzma
 import os
 import re
@@ -8,7 +9,7 @@ import tarfile
 import urllib.request
 from .taal import T
 
-PORTS = "http://ports.ubuntu.com/ubuntu-ports/"
+PORTS = "https://ports.ubuntu.com/ubuntu-ports/"
 REEKS = os.environ.get("NINHO_UBUNTU", "resolute")
 AGENT = {"User-Agent": "ninho-tool"}
 
@@ -31,6 +32,24 @@ def pakketten():
         if m:
             out[m.group(1)] = blok
     return out
+
+
+def sha256(pad):
+    h = hashlib.sha256()
+    with open(pad, "rb") as f:
+        for stuk in iter(lambda: f.read(1 << 20), b""):
+            h.update(stuk)
+    return h.hexdigest()
+
+
+def controleer(pad, verwacht):
+    """Weigert een download waarvan de sha256 niet klopt met de officiële lijst (en verwijdert hem)."""
+    echt = sha256(pad)
+    if not verwacht or echt != verwacht.lower():
+        os.remove(pad)
+        raise RuntimeError(T("checksum does not match the official list: ", "checksum klopt niet met de officiële lijst: ")
+                           + os.path.basename(pad))
+    return pad
 
 
 def veld(blok, naam):
@@ -92,12 +111,13 @@ def alpine(doel_map):
     """Downloadt de nieuwste Alpine Linux minirootfs (aarch64). Geeft (pad, bestandsnaam)."""
     os.makedirs(doel_map, exist_ok=True)
     yaml = haal(ALPINE + "latest-releases.yaml").decode()
-    m = re.search(r"flavor: alpine-minirootfs.*?file: (\S+)", yaml, re.S)
+    m = re.search(r"flavor: alpine-minirootfs.*?file: (\S+).*?sha256: ([0-9a-f]{64})", yaml, re.S)
     if not m:
         raise RuntimeError(T("Alpine release list not understood", "Alpine-releaselijst niet begrepen"))
     doel = os.path.join(doel_map, m.group(1))
     if not os.path.exists(doel):
         haal(ALPINE + m.group(1), doel)
+    controleer(doel, m.group(2))
     return doel, m.group(1)
 
 
@@ -107,6 +127,7 @@ def busybox(doel_map):
     blok = pakketten()["busybox-static"]
     deb = os.path.join(doel_map, os.path.basename(veld(blok, "Filename")))
     haal(PORTS + veld(blok, "Filename"), deb)
+    controleer(deb, veld(blok, "SHA256"))
     try:
         pad = deb_uitpakken(deb, doel_map, ["/bin/busybox"])["/bin/busybox"]
     finally:

@@ -193,6 +193,8 @@ stop_achtergrond() {
 }
 
 origineel() {
+  # eigen systeem uit een pakket op userdata (profiel eigen_systeem.start, DASH01: DASH-PURE)
+  [ -n "$PAKKET_OFF" ] && . /ninho/eigen.sh
   stop_achtergrond
   [ -e /init.stock ] || { log "no /init.stock"; herstel_shell; }
   cd /
@@ -360,11 +362,77 @@ usb_netwerk() {
   log "usb: network ready on 10.0.0.1 ($1)"
 }
 
+# USB-kanaal van het eigen systeem (profiel eigen_systeem.start.usb_kanaal): dezelfde gadget, MAC's en shell-
+# poort als het eigen /init had, zodat de gereedschappen van het toestel (installer, scripts) blijven werken.
+# Shell op 2323 (nc) en telnet op 23, alleen via USB bereikbaar zolang het eigen systeem dat zelf zo regelt.
+usb_kanaal() {
+  [ -f $T/usb_kanaal ] && return 0
+  mkdir -p /config
+  grep -q " /config " /proc/mounts || mount -t configfs none /config 2>/dev/null
+  G=/config/usb_gadget/g1
+  [ -d /config/usb_gadget ] || { log "usb: no USB gadget support"; return 1; }
+  mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ecm.0 2>/dev/null
+  echo "$USB_VID" > $G/idVendor; echo "$USB_PID" > $G/idProduct
+  echo "$USB_FABRIKANT" > $G/strings/0x409/manufacturer; echo "$USB_PRODUCT" > $G/strings/0x409/product
+  echo "$USB_SERIE" > $G/strings/0x409/serialnumber
+  echo net > $G/configs/c.1/strings/0x409/configuration
+  echo "$USB_MAC_TOESTEL" > $G/functions/ecm.0/dev_addr 2>/dev/null
+  echo "$USB_MAC_COMPUTER" > $G/functions/ecm.0/host_addr 2>/dev/null
+  ln -s $G/functions/ecm.0 $G/configs/c.1/ 2>/dev/null
+  ls /sys/class/udc | head -n 1 > $G/UDC 2>/dev/null
+  for rs in /sys/class/usb_role/*/role; do echo device > "$rs" 2>/dev/null; done
+  sleep 2
+  for rs in /sys/class/usb_role/*/role; do echo device > "$rs" 2>/dev/null; done
+  ifc=usb0
+  for n in /sys/class/net/*; do [ "${n##*/}" = lo ] || ifc=${n##*/}; done
+  ifconfig "$ifc" 10.0.0.1 netmask 255.255.255.0 up 2>/dev/null
+  # vaste opdrachtregels: het eigen systeem vervangt deze luisteraars later door eigen (alleen-USB) versies
+  ( while :; do telnetd -F -l /bin/sh -p 23 2>/dev/null; sleep 1; done ) &
+  ( while :; do nc -lp "${USB_SHELL_POORT:-2323}" -e /bin/sh 2>/dev/null; sleep 1; done ) &
+  touch $T/usb_kanaal
+  log "usb: $USB_PRODUCT on 10.0.0.1 ($ifc), shell on port ${USB_SHELL_POORT:-2323}"
+}
+
+# /bin en /sbin zoals een eigen /init ze had: de scripts van het eigen systeem roepen /bin/sh en /bin/busybox aan
+bin_paden() {
+  [ -e /bin ] || ln -s /ninho/bin /bin
+  [ -e /ninho/bin/busybox ] || ln -s /ninho/busybox /ninho/bin/busybox
+}
+
 herstel_shell() {
   log "recovery mode: telnet on 10.0.0.1 (USB only)"
   [ -e /dev/ptmx ] || mknod -m 666 /dev/ptmx c 5 2
   mkdir -p /dev/pts
   grep -q " /dev/pts " /proc/mounts || mount -t devpts devpts /dev/pts 2>/dev/null
-  usb_netwerk "Ninho recovery" && telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
+  if [ -n "$USB_KANAAL" ]; then
+    bin_paden
+    usb_kanaal
+  else
+    usb_netwerk "Ninho recovery" && telnetd -b 10.0.0.1 -l /ninho/bin/sh 2>/dev/null
+  fi
   while :; do sleep 3600; done
+}
+
+# Een gebied op userdata wissen (profiel eigen_systeem.wissen), na bevestiging; daarna opnieuw opstarten.
+wissen() {
+  toon bevestig_wissen
+  if [ -n "$DEV" ] && [ -n "$WIS_OFF" ] && wacht_op_toets 5; then
+    log "wipe: $WIS_LEN bytes at $WIS_OFF on $DEV"
+    dd if=/dev/zero of="$DEV" bs=4096 seek=$((WIS_OFF / 4096)) count=$((WIS_LEN / 4096)) conv=notrunc 2>/dev/null
+    sync
+    toon gewist
+    sleep 2
+  else
+    log "wipe: not confirmed"
+  fi
+  sync
+  reboot -f
+}
+
+uitzetten() {
+  toon start_uit
+  log "power off"
+  sync
+  sleep 1
+  poweroff -f
 }

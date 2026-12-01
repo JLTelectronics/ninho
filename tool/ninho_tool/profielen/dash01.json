@@ -7,10 +7,12 @@
   "chip": "mediatek",
   "ramdisk_partitie": "boot_a",
   "para_bcb": true,
+  "snelstart": true,
+  "avb_verplicht": true,
   "schijf_offset_mb": 24576,
   "origineel": {
-    "en": "Android (DASH-PURE)",
-    "nl": "Android (DASH-PURE)"
+    "en": "Pardal",
+    "nl": "Pardal"
   },
   "eigen_systeem": {
     "onderdelen": [
@@ -57,7 +59,32 @@
         "offset_mb": 4096,
         "lengte_mb": 16384
       }
-    ]
+    ],
+    "start": {
+      "_uitleg": "Het eigen systeem start uit een DPAUTO-pakket op userdata (DASH-PURE); Ninho vervangt het eigen /init.",
+      "soort": "dpauto",
+      "partitie": "userdata",
+      "offset": 3758096384,
+      "usb_kanaal": {
+        "vid": "0x18d1",
+        "pid": "0x4ee7",
+        "fabrikant": "DP",
+        "product": "DASH-PURE-NET",
+        "serie": "0007",
+        "mac_toestel": "02:11:22:33:44:55",
+        "mac_computer": "02:11:22:33:44:66",
+        "shell_poort": 2323
+      }
+    },
+    "wissen": {
+      "naam": {
+        "en": "Wipe Pardal data",
+        "nl": "Pardal-data wissen"
+      },
+      "partitie": "userdata",
+      "offset_mb": 4096,
+      "lengte_kb": 64
+    }
   },
   "scherm": {
     "breedte": 480,

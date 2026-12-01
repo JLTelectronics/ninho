@@ -8,21 +8,31 @@ import subprocess
 import tarfile
 
 from . import VERSIE, bootimg, cpio, scherm, sparse
-from .taal import T
+from .taal import T, kies
 
 HIER = os.path.dirname(os.path.abspath(__file__))
 APPARAAT = os.path.join(os.path.dirname(HIER), "apparaat")
 
+def _eigen(prof, sleutel):
+    return ((getattr(prof, "eigen_systeem", None) or {}) if prof else {}).get(sleutel) or {}
+
+
+def wis_naam(prof=None):
+    n = kies(_eigen(prof, "wissen").get("naam"))
+    return n or T("Wipe data", "Gegevens wissen")
+
+
 def labels(prof=None):
     eigen = (getattr(prof, "origineel", "") if prof else "") or T("Original system", "Origineel systeem")
     return {"linux": "Linux", "android": "Android (GSI)", "herstel": T("Recovery (USB)", "Herstel (USB)"),
-            "origineel": eigen}
+            "origineel": eigen, "wissen": wis_naam(prof), "uit": T("Power off", "Uitzetten")}
 
 
 def starttekst(o, prof=None):
     return {"linux": T("Starting Linux...", "Linux start..."), "android": T("Starting Android...", "Android start..."),
             "herstel": T("Recovery mode", "Herstelmodus"),
-            "origineel": T("Starting %s...", "%s start...") % labels(prof)["origineel"]}[o]
+            "origineel": T("Starting %s...", "%s start...") % labels(prof)["origineel"],
+            "wissen": T("Wiping...", "Wissen..."), "uit": T("Powering off...", "Uitzetten...")}[o]
 
 
 
@@ -367,7 +377,11 @@ def _schermen(prof, opties):
     w, h, fmt = prof.breedte, prof.hoogte, prof.formaat
     beelden, conf = {}, {}
     namen = [labels(prof)[o] for o in opties]
-    voet = T("vol +/- to choose, power to start", "vol +/- kiezen, power starten")
+    aanraak = bool(getattr(prof, "touch_max_y", 0))
+    voet = (T("tap to choose, or vol +/- and power", "tik om te kiezen, of vol +/- en power") if aanraak
+            else T("vol +/- to choose, power to start", "vol +/- kiezen, power starten"))
+    hint = (T("tap or press a button for the menu", "tik of druk een knop voor het menu") if aanraak
+            else T("press a button for the menu", "druk een knop voor het menu"))
     for i in range(len(opties)):
         c, vakken = scherm.menu(w, h, namen, i, prof.rond, voet=voet)
         beelden["menu_%d" % i] = c.naar(fmt)
@@ -375,9 +389,13 @@ def _schermen(prof, opties):
             for n, (y0, y1) in enumerate(vakken):
                 conf["VAK_%d" % n] = "%d %d" % (y0, y1)
     for o in opties:
-        beelden["start_" + o] = scherm.melding(w, h, starttekst(o, prof), T("press a button for the menu",
-                                                                     "druk een knop voor het menu"), prof.rond).naar(fmt)
+        beelden["start_" + o] = scherm.melding(w, h, starttekst(o, prof), hint, prof.rond).naar(fmt)
     beelden["herstel"] = scherm.melding(w, h, starttekst("herstel"), "telnet 10.0.0.1 via USB", prof.rond).naar(fmt)
+    if "wissen" in opties:
+        beelden["bevestig_wissen"] = scherm.melding(w, h, wis_naam(prof) + "?", T("tap or press again within 5 s to confirm",
+                                                    "tik of druk binnen 5 s nogmaals om te bevestigen"), prof.rond).naar(fmt)
+        beelden["gewist"] = scherm.melding(w, h, T("Wiped", "Gewist"), T("restarting...", "opnieuw opstarten..."),
+                                           prof.rond).naar(fmt)
     conf.update({"SCHERM_W": w, "SCHERM_H": h, "SCHERM_BPP": 16 if fmt == "rgb565" else 32,
                  "TOUCH_MAX_Y": prof.touch_max_y or h})
     return beelden, conf
@@ -469,7 +487,8 @@ def met_avb(nieuw, origineel, totaal):
     return nieuw + vbmeta + b"\0" * (totaal - len(nieuw) - vbs - 64) + voet
 
 
-def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, partitie_grootte=None):
+def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, partitie_grootte=None, snelstart=False,
+               avb_bron=None):
     fout = controleer_busybox(busybox)
     if fout:
         raise ValueError("busybox: " + fout)
@@ -479,6 +498,11 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
         raise ValueError(T("this boot image has no ramdisk (check whether the device has an init_boot partition)", "deze boot-image heeft geen ramdisk (kijk of het toestel een init_boot-partitie heeft)"))
     rd, soort = bootimg.uitpakken(bi.ramdisk)
     entries = cpio.lees(rd)
+    start = _eigen(prof, "start")
+    if start.get("soort") == "dpauto":
+        # Het eigen systeem start uit een pakket op userdata: Ninho neemt de taak van het eigen /init over,
+        # alleen de kernel van de bron blijft (DASH01: DASH-PURE-kernel, zonder de Pure-ramdisk).
+        entries = []
     namen = {e.naam for e in entries}
     if "init.stock" in namen:
         # Er zit al Ninho in (bijv. een back-up gemaakt na een eerdere installatie): Ninho eruit halen, zodat
@@ -494,6 +518,24 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
     beelden, sconf = _schermen(prof, opties)
     conf = {"NINHO_VERSIE": VERSIE, "OPTIES": " ".join(opties), "STANDAARD": standaard or opties[0],
             "TIMEOUT": int(timeout)}
+    if snelstart or getattr(prof, "snelstart", False):
+        conf["SNELSTART"] = 1
+    if start.get("soort") == "dpauto":
+        conf["PAKKET_OFF"] = int(start["offset"])
+        k = start.get("usb_kanaal") or {}
+        for sleutel, naam in (("vid", "USB_VID"), ("pid", "USB_PID"), ("fabrikant", "USB_FABRIKANT"),
+                              ("product", "USB_PRODUCT"), ("serie", "USB_SERIE"), ("mac_toestel", "USB_MAC_TOESTEL"),
+                              ("mac_computer", "USB_MAC_COMPUTER"), ("shell_poort", "USB_SHELL_POORT")):
+            if k.get(sleutel) is not None:
+                conf[naam] = k[sleutel]
+        if k:
+            conf["USB_KANAAL"] = 1
+    if "wissen" in opties:
+        w = _eigen(prof, "wissen")
+        if not w:
+            raise ValueError(T("this profile has no area to wipe", "dit profiel heeft geen gebied om te wissen"))
+        conf["WIS_OFF"] = int(w.get("offset_mb", 0)) << 20
+        conf["WIS_LEN"] = int(w.get("lengte_kb", 64)) << 10
     if getattr(prof, "usb_vasthouden", False):
         conf["USB_VASTHOUDEN"] = 1
     if getattr(prof, "schijf_offset", 0):
@@ -503,7 +545,7 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
     nieuw = [cpio.map_("ninho"), cpio.map_("ninho/scherm")]
     with open(busybox, "rb") as f:
         nieuw.append(cpio.bestand("ninho/busybox", f.read(), 0o755))
-    for naam in ("lib.sh", "linux.sh", "android.sh"):
+    for naam in ("lib.sh", "linux.sh", "android.sh", "eigen.sh"):
         with open(os.path.join(APPARAAT, naam), "rb") as f:
             nieuw.append(cpio.bestand("ninho/" + naam, f.read(), 0o644))
     nieuw.append(cpio.bestand("ninho/ninho.conf", conf_tekst.encode(), 0o644))
@@ -518,10 +560,24 @@ def bouw_boot(bron, doel, busybox, prof, opties, standaard=None, timeout=8, part
         if naam not in namen:
             nieuw.append(cpio.Entry(naam, stat.S_IFCHR | 0o600, rdevmajor=ma, rdevminor=mi))
     data = bi.met_ramdisk(bootimg.inpakken(cpio.schrijf(entries + nieuw), soort))
-    totaal = partitie_grootte or (len(origineel) if avb_voettekst(origineel) else None)
-    if avb_voettekst(origineel):
+    # AVB-voettekst + vbmeta: uit de bron, of anders uit een eigen back-up van de partitie (avb_bron), bijv.
+    # als de bron een losse image zonder voettekst is. Sommige bootloaders (DASH01) starten zonder voettekst niet.
+    avb_ref = origineel if avb_voettekst(origineel) else None
+    if avb_ref is None and avb_bron:
+        with open(avb_bron, "rb") as f:
+            avb_ref = f.read()
+        if not avb_voettekst(avb_ref):
+            avb_ref = None
+    totaal = partitie_grootte or (len(avb_ref) if avb_ref else None)
+    if avb_ref:
         conf["_AVB"] = "behouden"
-        data = met_avb(data, origineel, totaal)
+        data = met_avb(data, avb_ref, totaal)
+    elif getattr(prof, "avb_verplicht", False):
+        raise ValueError(T("the bootloader of this device needs the AVB footer at the end of the partition (otherwise it "
+                           "stops in 'red state'); use the boot partition from your backup as the source, or give it as "
+                           "the AVB source", "de bootloader van dit toestel heeft de AVB-voettekst aan het eind van de "
+                           "partitie nodig (anders 'red state'); gebruik de boot-partitie uit je back-up als bron, of "
+                           "geef hem op als AVB-bron"))
     elif partitie_grootte:
         if len(data) > partitie_grootte:
             raise ValueError(T("new boot image (%d MB) does not fit in the partition (%d MB)", "nieuwe boot-image (%d MB) past niet in de partitie (%d MB)")

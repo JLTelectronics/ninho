@@ -20,6 +20,16 @@ from ninho_tool.backends import fastboot, mediatek, rockchip  # noqa: E402
 APPARAAT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "apparaat")
 
 
+def met_avb_voettekst(img, totaal, vbmeta=b"AVB0" + b"v" * 1596):
+    """Partitie zoals op de DASH01: image, daarna vbmeta, AVB-voettekst in de laatste 64 bytes."""
+    part = bytearray(totaal)
+    part[:len(img)] = img
+    vbo = (len(img) + 4095) // 4096 * 4096
+    part[vbo:vbo + len(vbmeta)] = vbmeta
+    part[-64:] = b"AVBf" + struct.pack(">II", 1, 0) + struct.pack(">QQQ", len(img), vbo, len(vbmeta)) + b"\0" * 28
+    return bytes(part)
+
+
 def boot_v2(kernel, ramdisk, dtb, page=2048):
     kop = bytearray(page)
     kop[:8] = b"ANDROID!"
@@ -191,9 +201,10 @@ class Test(unittest.TestCase):
 
     def test_bouw_boot(self):
         with open(self.p("boot.img"), "wb") as f:
-            f.write(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300))
+            f.write(met_avb_voettekst(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300), 1 << 20))
         nep_busybox(self.p("bb"))
-        prof = profiel.alle()[0]
+        # rond 480x480-profiel met een eigen /init (de DASH01 zelf start tegenwoordig een pakket, zonder init.stock)
+        prof = profiel.Profiel(dict(profiel.alle()[0].als_dict(), eigen_systeem={}))
         conf = bouwen.bouw_boot(self.p("boot.img"), self.p("uit.img"), self.p("bb"), prof,
                                 ["android", "linux", "herstel"], partitie_grootte=1 << 20)
         self.assertEqual(os.path.getsize(self.p("uit.img")), 1 << 20)
@@ -218,6 +229,81 @@ class Test(unittest.TestCase):
         self.assertEqual(e2["init.stock"].data, b"#!stock-init")
         self.assertIn('OPTIES="linux herstel"', e2["ninho/ninho.conf"].data.decode())
         self.assertNotIn("ninho/scherm/start_android.gz", e2, "oude Ninho-bestanden achtergebleven")
+        self.assertEqual("SNELSTART" in e2["ninho/ninho.conf"].data.decode(), prof.snelstart)
+
+    def test_bouw_boot_avb_verplicht(self):
+        """DASH01: zonder AVB-voettekst aan het eind van boot_a geeft de bootloader 'red state' (gezien 2026-12-01)."""
+        losse = boot_v2(b"K" * 5000, ramdisk(), b"D" * 300)          # bijv. boot-pure.img: geen voettekst
+        with open(self.p("los.img"), "wb") as f:
+            f.write(losse)
+        nep_busybox(self.p("bb"))
+        dash = [p for p in profiel.alle() if p.id == "dash01"][0]
+        self.assertTrue(dash.avb_verplicht)
+        with self.assertRaises(ValueError):
+            bouwen.bouw_boot(self.p("los.img"), self.p("uit.img"), self.p("bb"), dash,
+                             ["origineel", "linux", "herstel"], partitie_grootte=1 << 20)
+        # back-up van de echte partitie: oude image + vbmeta + voettekst aan het eind
+        totaal = 1 << 20
+        vbmeta = b"AVB0" + b"v" * 1596
+        oud = b"S" * 4096
+        part = bytearray(totaal)
+        part[:len(oud)] = oud
+        part[8192:8192 + len(vbmeta)] = vbmeta
+        part[-64:] = (b"AVBf" + struct.pack(">II", 1, 0) + struct.pack(">QQQ", 8192, 8192, len(vbmeta))
+                      + b"\0" * 28)
+        with open(self.p("boot_a.img"), "wb") as f:
+            f.write(bytes(part))
+        conf = bouwen.bouw_boot(self.p("los.img"), self.p("uit.img"), self.p("bb"), dash,
+                                ["origineel", "linux", "herstel"], partitie_grootte=totaal, avb_bron=self.p("boot_a.img"))
+        uit = open(self.p("uit.img"), "rb").read()
+        self.assertEqual(len(uit), totaal)
+        self.assertEqual(conf["_AVB"], "behouden")
+        orig, vbo, vbs = bouwen.avb_voettekst(uit)
+        self.assertEqual(uit[vbo:vbo + vbs], vbmeta)
+        self.assertEqual(vbs, len(vbmeta))
+        bootimg.BootImage(uit[:orig])   # de nieuwe image zelf is heel
+
+    def test_bouw_boot_eigen_pakket(self):
+        """DASH01 zonder Pure: alleen de kernel van de bron, Ninho start het DPAUTO-pakket en heeft een herstelmenu."""
+        with open(self.p("boot.img"), "wb") as f:
+            f.write(met_avb_voettekst(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300), 1 << 20))
+        nep_busybox(self.p("bb"))
+        dash = [p for p in profiel.alle() if p.id == "dash01"][0]
+        opties = ["origineel", "linux", "herstel", "wissen", "uit"]
+        conf = bouwen.bouw_boot(self.p("boot.img"), self.p("uit.img"), self.p("bb"), dash, opties, "origineel")
+        bi = bootimg.BootImage(open(self.p("uit.img"), "rb").read())
+        e = {x.naam: x for x in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        self.assertNotIn("init.stock", e, "de eigen ramdisk (Pure) hoort er niet meer in")
+        self.assertTrue(e["init"].data.startswith(b"#!/ninho/busybox sh"))
+        self.assertIn("ninho/eigen.sh", e)
+        tekst = e["ninho/ninho.conf"].data.decode()
+        for regel in ('PAKKET_OFF="3758096384"', 'USB_PRODUCT="DASH-PURE-NET"', 'USB_SHELL_POORT="2323"',
+                      'USB_MAC_COMPUTER="02:11:22:33:44:66"', 'WIS_OFF="4294967296"', 'WIS_LEN="65536"', 'USB_KANAAL="1"'):
+            self.assertIn(regel, tekst)
+        for n in ("menu_4", "bevestig_wissen", "gewist", "start_uit"):
+            self.assertIn("ninho/scherm/%s.gz" % n, e)
+        y0, y1 = (int(v) for v in conf["VAK_4"].split())
+        self.assertLessEqual(y1, 480 - 60, "vijfde knop valt van het ronde scherm")
+        self.assertGreaterEqual(int(conf["VAK_0"].split()[0]), 60)
+        # zonder wisgebied in het profiel: weigeren
+        prof = profiel.alle()[0] if profiel.alle()[0].id != "dash01" else profiel.alle()[1]
+        with self.assertRaises(ValueError):
+            bouwen.bouw_boot(self.p("boot.img"), self.p("x.img"), self.p("bb"), prof, ["linux", "herstel", "wissen"])
+
+    def test_bouw_boot_snelstart(self):
+        with open(self.p("boot.img"), "wb") as f:
+            f.write(met_avb_voettekst(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300), 1 << 20))
+        nep_busybox(self.p("bb"))
+        dash = [p for p in profiel.alle() if p.id == "dash01"][0]
+        self.assertTrue(dash.snelstart, "autoscherm: standaardkeuze moet meteen starten")
+        conf = bouwen.bouw_boot(self.p("boot.img"), self.p("uit.img"), self.p("bb"), dash,
+                                ["origineel", "linux", "herstel"], "origineel")
+        self.assertEqual(conf["SNELSTART"], 1)
+        bi = bootimg.BootImage(open(self.p("uit.img"), "rb").read())
+        e = {x.naam: x for x in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
+        self.assertIn('SNELSTART="1"', e["ninho/ninho.conf"].data.decode())
+        self.assertIn('STANDAARD="origineel"', e["ninho/ninho.conf"].data.decode())
+        self.assertIn("ninho/scherm/start_origineel.gz", e)
 
     def test_boot_uit_firmware(self):
         import zipfile
@@ -495,8 +581,59 @@ class Test(unittest.TestCase):
                                     "msm-drm.ko eenopt=1 dsi_display0=qcom,panel:cfg0", "na_drm.ko"], r.stderr)
 
     @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
+    def test_apparaat_pakket_starten(self):
+        """eigen.sh: DPAUTO-pakket lezen, md5 controleren, uitpakken en autostart.sh starten; kapot = herstel."""
+        doel = self.p("root")
+        os.makedirs(os.path.join(doel, "tmp"))
+        bron = self.p("pk")
+        os.makedirs(os.path.join(bron, "tmp"))
+        with open(os.path.join(bron, "tmp", "autostart.sh"), "w") as f:
+            f.write('echo gestart > "%s/merk"\n' % self.t)
+        subprocess.run(["tar", "-C", bron, "-czf", self.p("auto.tgz"), "tmp"], check=True)
+        tgz = open(self.p("auto.tgz"), "rb").read()
+        import hashlib
+        off = 8192
+        def schijf(md5):
+            with open(self.p("ud"), "wb") as f:
+                f.truncate(off + 4096 + len(tgz) + 8192)
+                f.seek(off)
+                f.write(("DPAUTO01\n%d\n%s\n" % (len(tgz), md5)).encode())
+                f.seek(off + 4096)
+                f.write(tgz)
+        stubs = ('log() { echo "$*" >> "%s/log"; }; toon() { echo "toon $1" >> "%s/log"; }; '
+                 'herstel_shell() { echo herstel >> "%s/log"; exit 0; }; sleep() { exit 0; }; ' % (self.t, self.t, self.t))
+        run = ('T="%s"; DEV="%s"; PAKKET_OFF=%d; PAKKET_DOEL="%s"; . "%s/lib.sh"; %s'
+               'stop_invoer() { :; }; bin_paden() { :; }; . "%s/eigen.sh"') % (
+                   self.t, self.p("ud"), off, doel, APPARAAT, stubs, APPARAAT)
+        schijf(hashlib.md5(tgz).hexdigest())
+        subprocess.run(["busybox", "sh", "-c", run], check=True, timeout=30)
+        self.assertEqual(open(self.p("merk")).read().strip(), "gestart")
+        self.assertNotIn("herstel", open(self.p("log")).read())
+        os.remove(self.p("merk")); os.remove(self.p("log"))
+        schijf("0" * 32)
+        subprocess.run(["busybox", "sh", "-c", run], check=True, timeout=30)
+        self.assertFalse(os.path.exists(self.p("merk")), "pakket met verkeerde md5 gestart")
+        log = open(self.p("log")).read()
+        self.assertIn("checksum wrong", log)
+        self.assertIn("herstel", log)
+
+    @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
+    def test_apparaat_wissen(self):
+        with open(self.p("ud"), "wb") as f:
+            f.write(b"\xaa" * (3 * 65536))
+        script = ('T="%s"; DEV="%s"; WIS_OFF=65536; WIS_LEN=65536; . "%s/lib.sh"; log() { :; }; toon() { :; }; '
+                  'wacht_op_toets() { return RC; }; reboot() { exit 0; }; wissen') % (self.t, self.p("ud"), APPARAAT)
+        subprocess.run(["busybox", "sh", "-c", script.replace("RC", "1")], check=True, timeout=30)   # niet bevestigd
+        self.assertEqual(open(self.p("ud"), "rb").read(), b"\xaa" * (3 * 65536))
+        subprocess.run(["busybox", "sh", "-c", script.replace("RC", "0")], check=True, timeout=30)   # bevestigd
+        d = open(self.p("ud"), "rb").read()
+        self.assertEqual(d[:65536], b"\xaa" * 65536)
+        self.assertEqual(d[65536:131072], b"\0" * 65536)
+        self.assertEqual(d[131072:], b"\xaa" * 65536)
+
+    @unittest.skipUnless(shutil.which("busybox"), "busybox nodig")
     def test_apparaat_scripts_syntax(self):
-        for f in ("init", "lib.sh", "linux.sh", "android.sh"):
+        for f in ("init", "lib.sh", "linux.sh", "android.sh", "eigen.sh"):
             r = subprocess.run(["busybox", "sh", "-n", os.path.join(APPARAAT, f)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, f + ": " + r.stderr)
 

@@ -75,16 +75,32 @@ def _maat(w, h, rond):
     return vak, schaal
 
 
+def _menu_maten(w, h, n, rond):
+    """Knopmaten die passen: eerst ruim, dan compacter, dan kleinere tekst. Op een rond scherm ook smaller
+    waar de cirkel krapper wordt (bijv. 5 knoppen op de DASH01 van 480x480)."""
+    vak, s = _maat(w, h, rond)
+    ruimte = int(h * (0.92 if rond else 0.98))
+    while True:
+        regel = F.FONT_H * s
+        for knop_h, tussen, kop in ((regel * 2, regel // 2, regel * 2), (regel * 3 // 2, regel // 4, regel * 3 // 2)):
+            totaal = kop + n * (knop_h + tussen) + regel * 2
+            if totaal <= ruimte or s == 1:
+                y0 = (h - totaal) // 2 + kop
+                y1 = y0 + n * (knop_h + tussen) - tussen
+                if rond:
+                    r = min(w, h) // 2
+                    dy = max(abs(y0 - h // 2), abs(y1 - h // 2))
+                    vak = min(vak, int(2 * max(0, r * r - dy * dy) ** 0.5) - 2 * regel)
+                return vak, s, regel, knop_h, tussen, kop, totaal
+        s -= 1
+
+
 def menu(w, h, opties, gekozen, rond=False, titel="NINHO", voet="vol +/- to choose, power to start"):
     c = Canvas(w, h)
-    vak, s = _maat(w, h, rond)
-    regel = F.FONT_H * s
-    knop_h = regel * 2
-    tussen = regel // 2
-    totaal = regel * 2 + len(opties) * (knop_h + tussen) + regel * 2
+    vak, s, regel, knop_h, tussen, kop, totaal = _menu_maten(w, h, len(opties), rond)
     y = (h - totaal) // 2
     c.tekst_midden(y, titel, ORANJE, s + 1 if s < 4 else s)
-    y += regel * 2
+    y += kop
     x0, x1 = (w - vak) // 2, (w + vak) // 2
     vakken = []
     for i, tekst in enumerate(opties):

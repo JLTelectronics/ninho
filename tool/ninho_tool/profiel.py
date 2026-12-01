@@ -24,6 +24,8 @@ class Profiel:
         self.ramdisk_partitie = d.get("ramdisk_partitie")
         self.para_bcb = bool(d.get("para_bcb", False))
         self.usb_vasthouden = bool(d.get("usb_vasthouden", False))
+        self.snelstart = bool(d.get("snelstart", False))
+        self.avb_verplicht = bool(d.get("avb_verplicht", False))
         # Waar de Ninho-schijf op userdata staat (MB). >0 laat het begin van userdata vrij voor het eigen systeem
         # van het toestel (DASH01: de DASH-PURE-GSI staat op 0, de Android-/data van 4 tot 20 GiB).
         self.schijf_offset_mb = int(d.get("schijf_offset_mb", 0))
@@ -62,7 +64,7 @@ class Profiel:
 
     def als_dict(self):
         return {"naam": self._naam, "id": self.id, "chip": self.chip, "ramdisk_partitie": self.ramdisk_partitie,
-                "para_bcb": self.para_bcb, "usb_vasthouden": self.usb_vasthouden,
+                "para_bcb": self.para_bcb, "usb_vasthouden": self.usb_vasthouden, "snelstart": self.snelstart, "avb_verplicht": self.avb_verplicht,
                 "schijf_offset_mb": self.schijf_offset_mb, "origineel": self._origineel,
                 "eigen_systeem": self.eigen_systeem,
                 "scherm": {"breedte": self.breedte, "hoogte": self.hoogte, "formaat": self.formaat,

@@ -711,7 +711,10 @@ def scenario_tool_mtk(a, werk, scherm):
     stock = os.path.join(werk, "stock-boot.img")
     stock_boot(stock, a.module, a.busybox)
     schrijf_op(disk, offs["boot_a"], stock)
-    with open(disk, "r+b") as f:
+    with open(disk, "r+b") as f:   # AVB-voettekst aan het eind van boot_a, zoals op de echte DASH01
+        from test_ninho import met_avb_voettekst
+        f.seek(offs["boot_a"])
+        f.write(met_avb_voettekst(open(stock, "rb").read(), 16 * MB))
         f.seek(offs["para"])
         f.write(b"boot-recovery\0" + os.urandom(4000))
         for p in ("nvdata", "md1img_a"):

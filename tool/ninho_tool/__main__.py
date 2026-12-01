@@ -190,6 +190,8 @@ def installeren():
     os.makedirs(WERK, exist_ok=True)
     opties = {"beide": ["android", "linux", "herstel"], "linux": ["linux", "herstel"],
               "android": ["android", "herstel"], "eigen": ["origineel", "linux", "herstel"]}[modus]
+    if modus == "eigen" and (S.prof.eigen_systeem or {}).get("wissen"):
+        opties += ["wissen", "uit"]   # herstelmenu op het toestel zelf (wissen met bevestiging, uitzetten)
     off = schijf_offset()
     extra = {}
     gsi = linux = None
@@ -242,8 +244,10 @@ def installeren():
             for m in meldingen:
                 ui.info(m)
         rdp = S.prof.ramdisk_partitie
+        avb_bron = None
         if S.backend.kan_lezen:
             boot_bron = os.path.join(S.backupmap, rdp + ".img")
+            avb_bron = boot_bron   # voettekst van de echte partitie, ook als er een andere basis gekozen wordt
             if "android" in opties:
                 ui.info(T("Android may need a different base (see the profile notes), e.g. an own kernel.",
                           "Voor Android kan een andere basis nodig zijn (zie de profielnotities), bijv. een eigen kernel."))
@@ -257,7 +261,7 @@ def installeren():
                                      % rdp)
         ui.bezig(T("Building the Ninho boot image", "Ninho-boot-image bouwen"))
         conf = bouwen.bouw_boot(boot_bron, os.path.join(WERK, "ninho-boot.img"), bb, S.prof, opties,
-                                partitie_grootte=grootte(rdp))
+                                partitie_grootte=grootte(rdp), avb_bron=avb_bron)
         ui.ok(T("boot image ready (screen: %s)", "boot-image klaar (scherm: %s)") % (
             T("yes", "ja") if "SCHERM_W" in conf else T("none, buttons only", "geen, alleen knoppen")))
         ui.bezig(T("Building the Ninho disk", "Ninho-schijf bouwen"))
@@ -289,7 +293,7 @@ def installeren():
     plan = [(rdp, os.path.join(WERK, "ninho-boot.img"), T("Ninho boot system (original kernel)",
                                                           "Ninho-opstartsysteem (originele kernel)"), 0),
             (ud, os.path.join(WERK, "ninho-schijf.img"), T("Ninho disk: ", "Ninho-schijf: ") + ", ".join(
-                o for o in opties if o not in ("herstel", "origineel"))
+                o for o in opties if o in ("linux", "android"))
              + (T(" (at %d GiB; the start stays untouched)", " (op %d GiB; het begin blijft onaangeroerd)") % (off >> 30)
                 if off else ""), off)]
     plan += eigen_plan

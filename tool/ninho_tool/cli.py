@@ -8,7 +8,10 @@ from .taal import T
 
 MB = 1 << 20
 MODI = {"beide": ["android", "linux", "herstel"], "linux": ["linux", "herstel"], "android": ["android", "herstel"],
-        "eigen": ["origineel", "linux", "herstel"]}
+        "eigen": ["origineel", "linux", "herstel"],
+        # eigen systeem met herstelmenu (profielen met eigen_systeem.wissen, bijv. de DASH01)
+        "eigen-menu": ["origineel", "linux", "herstel", "wissen", "uit"],
+        "eigen-zonder-linux": ["origineel", "herstel", "wissen", "uit"]}
 
 
 def _profiel(naam):
@@ -39,6 +42,12 @@ def main(argv):
     b.add_argument("--modus", choices=sorted(MODI), default="beide")
     b.add_argument("--standaard", choices=["android", "linux", "herstel", "origineel"])
     b.add_argument("--timeout", type=int, default=8)
+    b.add_argument("--avb-bron", "--avb-source",
+                   help=T("backup of the boot partition whose AVB footer is kept (if the source has none)",
+                          "back-up van de boot-partitie waarvan de AVB-voettekst behouden blijft (als de bron er geen heeft)"))
+    b.add_argument("--snelstart", "--quick-start", action="store_true",
+                   help=T("start the default at once; a key or tap within 2 s opens the menu (e.g. car displays)",
+                          "meteen de standaardkeuze starten; een toets of tik binnen 2 s opent het menu (bijv. autoschermen)"))
     b.add_argument("--partitie-mb", type=int, help=T("pad to this partition size", "opvullen tot deze partitiegrootte"))
 
     l = sub.add_parser("bouw-linux", aliases=["build-linux"], help=T("build a Linux ext4 image from a rootfs", "Linux-ext4-image bouwen uit een rootfs"))
@@ -63,6 +72,10 @@ def main(argv):
     r.add_argument("--chip", default="mediatek")
     r.add_argument("--uit", help=T("save the profile as JSON", "profiel opslaan als JSON"))
 
+    dl = sub.add_parser("download", help=T("download busybox (static arm64) or Alpine Linux, checksum-verified; prints the path",
+                                            "busybox (statisch arm64) of Alpine Linux downloaden, met checksumcontrole; geeft het pad"))
+    dl.add_argument("wat", choices=["busybox", "alpine"])
+    dl.add_argument("--uit", required=True, help=T("folder", "map"))
     sub.add_parser("profielen", aliases=["profiles"], help=T("show known profiles", "bekende profielen tonen"))
     sub.add_parser("versie", aliases=["version"])
 
@@ -73,7 +86,7 @@ def main(argv):
         if a.cmd == "bouw-boot":
             prof = _profiel(a.profiel)
             conf = bouwen.bouw_boot(a.bron, a.uit, a.busybox, prof, MODI[a.modus], a.standaard, a.timeout,
-                                    a.partitie_mb * MB if a.partitie_mb else None)
+                                    a.partitie_mb * MB if a.partitie_mb else None, a.snelstart, a.avb_bron)
             print(T("ready: %s (%s, screen: %s)", "klaar: %s (%s, scherm: %s)") % (
                 a.uit, conf["OPTIES"], T("yes", "ja") if "SCHERM_W" in conf else T("no", "nee")))
         elif a.cmd == "bouw-linux":
@@ -81,6 +94,9 @@ def main(argv):
             print(T("ready: ", "klaar: ") + bouwen.bouw_linux(a.bron, a.uit, a.extra_mb, a.busybox, meldingen))
             for m in meldingen:
                 print("- " + m)
+        elif a.cmd == "download":
+            from . import download
+            print((download.busybox if a.wat == "busybox" else download.alpine)(a.uit)[0])
         elif a.cmd == "gsi":
             print(T("ready: ", "klaar: ") + bouwen.bouw_gsi(a.bron, a.uit))
         elif a.cmd == "schijf":

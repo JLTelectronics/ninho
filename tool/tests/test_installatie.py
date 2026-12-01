@@ -16,7 +16,7 @@ from contextlib import redirect_stdout
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_ninho import boot_v2, nep_busybox, ramdisk  # noqa: E402
+from test_ninho import boot_v2, met_avb_voettekst, nep_busybox, ramdisk  # noqa: E402
 from ninho_tool import backends, bootimg, bouwen, cpio, lpmeta, schijf  # noqa: E402
 import ninho_tool.__main__ as hoofd  # noqa: E402
 
@@ -102,9 +102,8 @@ class Installatie(unittest.TestCase):
         self.t = tempfile.mkdtemp(prefix="ninho-inst-")
         self.dev = os.path.join(self.t, "toestel")
         os.makedirs(self.dev)
-        with open(os.path.join(self.dev, "boot_a"), "wb") as f:
-            f.write(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300))
-            f.truncate(8 * MB)
+        with open(os.path.join(self.dev, "boot_a"), "wb") as f:   # met AVB-voettekst, zoals de echte DASH01
+            f.write(met_avb_voettekst(boot_v2(b"K" * 5000, ramdisk(), b"D" * 300), 8 * MB))
         for naam, inhoud in (("para", b"boot-recovery\0" + os.urandom(4000)), ("nvdata", os.urandom(MB)),
                              ("logo", os.urandom(4096)), ("md1img_a", os.urandom(MB))):
             with open(os.path.join(self.dev, naam), "wb") as f:
@@ -174,7 +173,9 @@ class Installatie(unittest.TestCase):
         with open(os.path.join(self.dev, "boot_a"), "rb") as f:
             bi = bootimg.BootImage(f.read())
         namen = {e.naam for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
-        self.assertTrue({"init", "init.stock", "ninho/busybox", "ninho/ninho.conf"} <= namen)
+        # DASH01: Ninho start DASH-PURE zelf uit het pakket; de Pure-ramdisk (init.stock) gaat er niet meer in
+        self.assertTrue({"init", "ninho/eigen.sh", "ninho/busybox", "ninho/ninho.conf"} <= namen)
+        self.assertNotIn("init.stock", namen)
         with open(os.path.join(self.dev, "userdata"), "rb") as f:
             self.assertEqual(f.read(16), b"OUD-ANDROID-DATA", "begin van userdata (eigen systeem) is aangeraakt!")
             f.seek(OFF)
@@ -209,7 +210,9 @@ class Installatie(unittest.TestCase):
             bi = bootimg.BootImage(f.read())
         entries = {e.naam: e for e in cpio.lees(bootimg.uitpakken(bi.ramdisk)[0])}
         conf = entries["ninho/ninho.conf"].data.decode()
-        self.assertIn('OPTIES="origineel linux herstel"', conf)
+        self.assertIn('OPTIES="origineel linux herstel wissen uit"', conf)
+        self.assertIn('PAKKET_OFF="%d"' % AUTO_OFF, conf)
+        self.assertNotIn("init.stock", entries)
         self.assertIn('STANDAARD="origineel"', conf)
         self.assertIn('SCHIJF_OFF="%d"' % OFF, conf)
         self.assertIn("ninho/scherm/start_origineel.gz", entries)

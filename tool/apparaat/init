@@ -21,8 +21,13 @@ log "Ninho $NINHO_VERSIE start${GEEN_DEVTMPFS:+ (no devtmpfs: /dev filled from /
 DEV=$(zoek_userdata)
 [ -n "$DEV" ] && log "userdata: $DEV"
 if [ -z "$DEV" ] || ! lees_kop "$DEV"; then
-  log "no Ninho disk on userdata: starting the original system"
-  origineel "$@"
+  if [ -n "$PAKKET_OFF" ] && [ -n "$DEV" ]; then
+    # eigen systeem met Ninho-menu (herstel, wissen, uitzetten), ook zonder Linux op een Ninho-schijf
+    log "no Ninho disk on userdata: menu for the own system"
+  else
+    log "no Ninho disk on userdata: starting the original system"
+    origineel "$@"
+  fi
 fi
 
 waakhond
@@ -31,7 +36,12 @@ waakhond
 scherm_aan
 set -- $OPTIES
 KEUZE=$1
-if [ "$#" -le 2 ] && [ -z "$ALTIJD_MENU" ]; then
+if [ -n "$SNELSTART" ] && [ -z "$ALTIJD_MENU" ]; then
+  # snelstart (bijv. een autoscherm): meteen de standaardkeuze, 2 s een toets of tik voor het menu
+  KEUZE=$STANDAARD
+  toon "start_$KEUZE"
+  wacht_op_toets 2 && menu_kiezen
+elif [ "$#" -le 2 ] && [ -z "$ALTIJD_MENU" ]; then
   toon "start_$KEUZE"
   wacht_op_toets 2 && menu_kiezen
 else
@@ -49,6 +59,10 @@ case "$KEUZE" in
     stop_invoer
     log "original: start the device's own system"
     origineel "$@" ;;
+  wissen)
+    wissen ;;
+  uit)
+    uitzetten ;;
 esac
 toon herstel
 herstel_shell
