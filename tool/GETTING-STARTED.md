@@ -9,7 +9,7 @@ On the Mac:
 ```sh
 brew install e2fsprogs lz4 zstd
 git clone <your mtkclient folder> ~/mtkclient     # the one you already use for DASH-PURE
-cd ~/Documents/GitHub/ninho/tool
+cd ninho/tool                                     # the folder where you cloned Ninho
 ```
 On Linux (once, with your own password): mtkclient's USB rule, so your user may open the DASH in BROM,
 and a network profile that gives the Ninho USB link `10.0.0.2` straight away:
