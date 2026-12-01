@@ -6,7 +6,8 @@ it only uses open service modes (MediaTek BROM, Rockchip MaskROM) or a bootloade
 unlocked officially (fastboot, Samsung download mode).
 
 > **Status: experimental.** Everything that can be tested without hardware is tested (see `tests/`).
-> On real devices only the DASH01 boot route has been proven so far (via DASH-PURE). Always keep the backup.
+> On real devices the DASH01 has been proven: Linux, and Pardal (DASH-PURE) started by Ninho itself, with the
+> recovery menu. Always keep the backup.
 
 ```sh
 ./ninho
@@ -22,6 +23,8 @@ device from the command line):
 ```sh
 ./ninho profiles
 ./ninho build-boot --bron init_boot.img --busybox busybox-aarch64 --profiel pixel-tensor --modus linux --uit ninho-boot.img
+./ninho build-boot --bron boot.img --avb-bron backup/boot_a.img --profiel dash01 --modus eigen-menu --busybox busybox-aarch64 --uit ninho-boot.img
+./ninho download busybox --uit ~/ninho-werk     # or: alpine; https + sha256 from the official lists, prints the path
 ./ninho build-linux --bron alpine-minirootfs.tar.gz --busybox busybox-aarch64 --uit linux.ext4
 ./ninho disk --linux linux.ext4 --userdata-mb 50000 --uit ninho-schijf.img
 ./ninho profile-from-log --log dmesg.txt --naam "my tablet" --uit my-tablet.json
@@ -104,7 +107,16 @@ calibration and security partitions are never touched.
 - The **Ninho boot image** is the device's own boot image with a new ramdisk: the original `/init` is kept as
   `/init.stock`, and Ninho's `init` (busybox shell) runs first.
 - If `userdata` holds **no Ninho disk**, Ninho immediately starts the original system. So a Ninho boot image
-  on its own never breaks a working device.
+  on its own never breaks a working device. (Exception: a profile whose own system starts from a package, like the
+  DASH01 with DASH-PURE; there the menu stays available for recovery, wiping and power off.)
+- **Own system from a package** (profile `eigen_systeem.start`, DASH01): Ninho takes over the device's own `/init`.
+  It sets up the device's USB channel exactly as before (so the device's own tools keep working), checks the
+  package (md5), unpacks it and runs its start script. Only the kernel of the base image is used.
+- **AVB footer** (profile `avb_verplicht`): some bootloaders refuse a boot partition without the AVB footer at its
+  end (the DASH01 shows *red state* and boot-loops). Ninho keeps the footer of the source image, or takes it from a
+  backup of the partition (`--avb-bron`), and refuses to build without one for such profiles.
+- **Quick start** (profile `snelstart`, e.g. car displays): the default choice starts after 2 seconds; a key or tap
+  in those 2 seconds opens the menu.
 - The **Ninho disk** at the start of `userdata`: a 4 KiB header (`NINHO1`, offsets), the GSI, the Linux
   image and space for Android's `/data`.
 - **Linux**: the ext4 image is mounted via a loop device and started with `switch_root`. When the tool builds the

@@ -72,7 +72,15 @@ Staat DASH-PURE (Android 13 in een eigen container, met modem, wifi en GPS) op d
 Linux ernaast. Kies bij **Installeren** `Linux + Android (DASH-PURE)`:
 - De Ninho-schijf komt op **24 GiB** op userdata. De DASH-PURE-GSI (begin van userdata), het autostart-pakket
   (3,5 GiB) en de Android-`/data` (4-20 GiB) blijven onaangeroerd.
-- Het menu biedt **Android (DASH-PURE)** (standaard, start DASH-PURE's eigen `/init`), **Linux** en **Herstel**.
+- Het menu biedt **Pardal** (standaard), **Linux**, **Herstel (USB)**, **Pardal-data wissen** (vraagt een tweede tik)
+  en **Uitzetten**. Pardal start na 2 seconden vanzelf ("Pardal start…"); tik binnen die 2 seconden voor het menu.
+- Ninho start DASH-PURE zelf: hij zet het USB-kanaal van DASH-PURE op (`DASH-PURE-NET`, shell op poort 2323),
+  controleert het autostart-pakket (md5) en draait `autostart.sh`. Van de basis-image wordt alleen de kernel gebruikt.
+- De bootloader van de DASH01 wil de **AVB-voettekst** aan het eind van `boot_a`; zonder voettekst stopt hij in
+  *red state* en blijft hij opnieuw opstarten. Ninho neemt de voettekst over uit je back-up en weigert een
+  DASH01-image zonder voettekst. Met de hand: `./ninho build-boot --bron boot-pure.img --avb-bron <back-up>/boot_a.img
+  --profiel dash01 --modus eigen-menu --standaard origineel --busybox <busybox> --uit ninho-boot.img`.
+- De DASH-PURE-installer (in het Pardal-project) zet Ninho standaard zo neer.
 - Gebruik de DASH-PURE-`boot_a` als basis (dat staat in je back-up als DASH-PURE erop staat; een `boot_a` waar
   al Ninho in zit mag ook, Ninho haalt zijn oude versie er eerst uit).
 - Beantwoord bij de back-up *Ook DASH-PURE-autostart-pakket bewaren* met `j`: het wordt (alleen lezen) in
